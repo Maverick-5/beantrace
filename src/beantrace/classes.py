@@ -1,0 +1,46 @@
+"""Bean classes and how each one counts towards a grade.
+
+Defect weights follow the Specialty Coffee Association (SCA) green arabica
+grading method: a number of beans with a given defect add up to one
+"full defect". Check the figures against the current SCA handbook before
+quoting them in the report.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class BeanClass:
+    name: str
+    category: int  # 0 = sound bean, 1 = primary defect, 2 = secondary defect
+    beans_per_full_defect: int  # 0 for sound beans
+    description: str
+
+
+# Transfer-phase label set. Kept small on purpose: rare classes are merged
+# until there are enough photos to split them.
+BEAN_CLASSES: tuple[BeanClass, ...] = (
+    BeanClass("normal", 0, 0, "Sound bean, even colour, no visible damage"),
+    BeanClass("full_black", 1, 1, "Whole bean black or very dark"),
+    BeanClass("full_sour", 1, 1, "Whole bean yellow-red or brown, fermented"),
+    BeanClass("severe_insect", 1, 5, "Three or more insect holes"),
+    BeanClass("partial_black", 2, 3, "Black on less than half of the bean"),
+    BeanClass("partial_sour", 2, 3, "Sour colouring on part of the bean"),
+    BeanClass("broken", 2, 5, "Broken, chipped or cut"),
+    BeanClass("slight_insect", 2, 10, "One or two insect holes"),
+    BeanClass("immature", 2, 5, "Pale, wrinkled or underdeveloped"),
+)
+
+CLASS_NAMES: tuple[str, ...] = tuple(c.name for c in BEAN_CLASSES)
+CLASS_BY_NAME: dict[str, BeanClass] = {c.name: c for c in BEAN_CLASSES}
+
+SPECIES: tuple[str, ...] = ("arabica", "robusta")
+
+
+def get_class(name: str) -> BeanClass:
+    try:
+        return CLASS_BY_NAME[name]
+    except KeyError as exc:
+        raise ValueError(f"Unknown bean class {name!r}. Known: {', '.join(CLASS_NAMES)}") from exc
