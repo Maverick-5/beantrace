@@ -51,7 +51,7 @@ def test_dense_pile_recovers_visible_centres():
     yy, xx = np.ogrid[:240, :270]
     centres = [(58 + 29 * col, 65 + 23 * row) for row in range(5) for col in range(6)]
     for x, y in centres:
-        distance = ((xx - x) / 18)**2 + ((yy - y) / 15)**2
+        distance = ((xx - x) / 18) ** 2 + ((yy - y) / 15) ** 2
         inside = distance <= 1
         light = 45 + 72 * (1 - distance[inside])
         image[inside] = np.stack((light * 0.65, light * 0.8, light), axis=1).astype(np.uint8)
@@ -59,8 +59,13 @@ def test_dense_pile_recovers_visible_centres():
     assert len(beans) == len(centres)
     assert all(type(value) is int for bean in beans for value in bean.bbox)  # JSON and SQLite coordinates
     for x, y in centres:
-        matching = [b for b in beans if b.bbox[0] <= x < b.bbox[0] + b.bbox[2]
-                    and b.bbox[1] <= y < b.bbox[1] + b.bbox[3] and b.mask[y - b.bbox[1], x - b.bbox[0]]]
+        matching = [
+            b
+            for b in beans
+            if b.bbox[0] <= x < b.bbox[0] + b.bbox[2]
+            and b.bbox[1] <= y < b.bbox[1] + b.bbox[3]
+            and b.mask[y - b.bbox[1], x - b.bbox[0]]
+        ]
         assert len(matching) == 1
 
 
@@ -68,3 +73,43 @@ def test_large_flat_object_does_not_generate_pile_crops():
     image = np.full((240, 270, 3), 230, np.uint8)
     image[40:200, 30:240] = (40, 55, 70)
     assert find_beans(image) == []
+
+
+def _bean(image, centre, axes, angle=0, crease=True):
+    import cv2
+
+    cv2.ellipse(image, centre, axes, angle, 0, 360, (95, 150, 160), -1)
+    if crease:  # the dark centre cut that made distance-transform splitting cut beans in two
+        cv2.ellipse(image, centre, (3, axes[1] - 6), angle, 0, 360, (40, 70, 80), -1)
+
+
+def test_long_single_beans_are_not_cut_in_two():
+    image = np.full((400, 500, 3), 235, np.uint8)
+    centres = [(80, 100), (200, 100), (320, 100), (80, 270), (200, 270), (320, 270), (430, 180)]
+    for i, c in enumerate(centres):
+        _bean(image, c, (24, 52) if i % 2 else (30, 40), angle=15 * i)
+    beans = find_beans(image)
+    assert len(beans) == len(centres)
+
+
+def test_two_touching_beans_are_still_separated():
+    image = np.full((400, 500, 3), 235, np.uint8)
+    for c in [(100, 100), (300, 100), (100, 280), (300, 280)]:
+        _bean(image, c, (28, 38))
+    _bean(image, (420, 180), (28, 38), crease=False)
+    _bean(image, (420, 250), (28, 38), crease=False)  # touches the bean above
+    assert len(find_beans(image)) == 6
+
+
+def test_touching_fraction_separates_piles_from_spread_trays():
+    import random
+
+    from beantrace.segment import touching_fraction
+
+    spread, _ = make_photo(["normal"] * 20, random.Random(5))
+    assert touching_fraction(spread) < 0.05
+    pile = np.full((240, 270, 3), 230, np.uint8)
+    yy, xx = np.ogrid[:240, :270]
+    for x, y in [(58 + 29 * col, 65 + 23 * row) for row in range(5) for col in range(6)]:
+        pile[((xx - x) / 18) ** 2 + ((yy - y) / 15) ** 2 <= 1] = (60, 80, 100)
+    assert touching_fraction(pile) > 0.8

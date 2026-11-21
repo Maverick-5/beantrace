@@ -1,0 +1,19 @@
+{
+  "target": "bean",
+  "classes": [
+    "green_premium",
+    "green_peaberry",
+    "green_longberry",
+    "green_defect",
+    "roasted_normal",
+    "roasted_quaker",
+    "roasted_fragment",
+    "roasted_under",
+    "roasted_burnt",
+    "roasted_insect_mold"
+  ],
+  "image_size": 224,
+  "model": "mobilenetv3_large_100",
+  "version": "mobilenetv3_large_100 / c4d41949f910",
+  "source_checkpoint": "dd00c0cf3e76e664a95c937f6090cb60727a2db382766c3a7e0938e2ea0bd4af"
+}

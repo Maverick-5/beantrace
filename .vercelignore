@@ -9,3 +9,11 @@ runs/
 *.sqlite3
 *.pt
 __pycache__/
+dist/
+notebooks/
+.pytest_cache/
+.ruff_cache/
+*.whl
+*.ipynb
+*.egg-info/
+pyproject.toml

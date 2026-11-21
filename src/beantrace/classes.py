@@ -31,12 +31,28 @@ BEAN_CLASSES: tuple[BeanClass, ...] = (
     BeanClass("broken", 2, 5, "Broken, chipped or cut"),
     BeanClass("slight_insect", 2, 10, "One or two insect holes"),
     BeanClass("immature", 2, 5, "Pale, wrinkled or underdeveloped"),
+    # Roasted-bean defects. They count as defective beans but have no SCA green-grading weight.
+    BeanClass("quaker", 2, 0, "Roasted: pale, under-developed bean among normally roasted ones"),
+    BeanClass("burnt", 2, 0, "Roasted: much darker, shiny or oily, over-roasted"),
+    BeanClass("under_roasted", 2, 0, "Roasted: yellow-green or very pale, barely roasted"),
 )
 
 CLASS_NAMES: tuple[str, ...] = tuple(c.name for c in BEAN_CLASSES)
 CLASS_BY_NAME: dict[str, BeanClass] = {c.name: c for c in BEAN_CLASSES}
 
 SPECIES: tuple[str, ...] = ("arabica", "robusta")
+
+# Public-dataset label sets (see public.py). Neither is a BeanTrace defect
+# label, so these models never load as the intake defect model.
+# Roast degree, lightest to darkest (Kaggle "Coffee Bean Dataset Resized").
+ROAST_LEVELS: tuple[str, ...] = ("green", "light", "medium", "dark")
+# Green arabica bean grade (USK-Coffee dataset).
+GRADE_CLASSES: tuple[str, ...] = ("premium", "peaberry", "longberry", "defect")
+# Combined bean model: whether a bean is green or roasted, and its grade or roasted defect.
+ROASTED_CLASSES: tuple[str, ...] = ("normal", "quaker", "fragment", "under", "burnt", "insect_mold")
+BEAN_MODEL_CLASSES: tuple[str, ...] = tuple(f"green_{c}" for c in GRADE_CLASSES) + tuple(
+    f"roasted_{c}" for c in ROASTED_CLASSES
+)
 
 
 def get_class(name: str) -> BeanClass:

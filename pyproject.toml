@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "beantrace"
-version = "0.1.0"
+version = "0.2.0"
 description = "Phone-camera coffee bean grading and lot traceability"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -20,8 +20,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-train = ["torch>=2.1", "torchvision>=0.16", "timm>=0.9"]
-colab = ["requests>=2.31", "timm>=0.9", "torch>=2.1", "torchvision>=0.16"]
+train = ["torch>=2.1", "torchvision>=0.16", "timm>=0.9", "onnx>=1.15"]
+colab = ["requests>=2.31", "timm>=0.9", "torch>=2.1", "torchvision>=0.16", "kagglehub>=0.3", "onnx>=1.15"]
 cloud = ["vercel==0.13.1"]
 dev = ["pytest>=7", "ruff>=0.4"]
 
@@ -31,6 +31,7 @@ beantrace-intake = "beantrace.intake:main"
 beantrace-crop = "beantrace.segment:main"
 beantrace-baseline = "beantrace.baseline:main"
 beantrace-train = "beantrace.train:main"
+beantrace-public = "beantrace.public:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -63,6 +63,51 @@ def split_touching(mask: np.ndarray, min_distance_ratio: float = 0.5) -> np.ndar
     return markers - 1  # background becomes 0 again (it was label 1)
 
 
+SOLID_BEAN = 0.9  # area / convex hull area; a lone bean is convex, two touching beans are pinched
+TYPICAL_FACTOR = 1.7  # a blob this many times the typical bean area holds more than one bean
+
+
+def label_beans(mask: np.ndarray, min_area: float, max_area: float) -> np.ndarray:
+    """Label foreground blobs, splitting only those that look like several touching beans.
+
+    Splitting every blob by its distance transform cuts long single beans in
+    two along the crease, and each half then looks like a broken bean. A blob
+    is split only when its outline is pinched (low solidity) or its area is
+    well above the typical bean area in this photo.
+    """
+    n, components, stats, _ = cv2.connectedComponentsWithStats(mask)
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    plausible = areas[(areas >= min_area) & (areas <= max_area)]
+    typical = float(np.median(plausible)) if len(plausible) >= 3 else None
+    labels = np.zeros(mask.shape, np.int32)
+    next_label = 1
+    for i in range(1, n):
+        x, y, w, h, area = stats[i]
+        roi = np.s_[y : y + h, x : x + w]
+        blob = (components[roi] == i).astype(np.uint8) * 255
+        contours, _ = cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        hull = cv2.contourArea(cv2.convexHull(max(contours, key=cv2.contourArea))) if contours else 0
+        solidity = area / hull if hull else 1.0
+        oversized = area > max_area or (typical is not None and area > TYPICAL_FACTOR * typical)
+        if area >= min_area and (solidity < SOLID_BEAN or oversized):
+            padded = cv2.copyMakeBorder(blob, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+            # Beans pressed together leave little waist, so one seed threshold can find a single ridge.
+            for ratio in (0.5, 0.7, 0.85):
+                parts = split_touching(padded, ratio)[1:-1, 1:-1]
+                if parts.max() > 1 or not oversized:
+                    break
+            target = labels[roi]
+            for part in range(1, int(parts.max()) + 1):
+                inside = parts == part
+                if inside.any():
+                    target[inside] = next_label
+                    next_label += 1
+        else:
+            labels[roi][blob > 0] = next_label
+            next_label += 1
+    return labels
+
+
 def _pile_regions(image, oversized, min_area, max_area):
     """Yield local masks for visible surfaces within an oversized foreground region."""
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
@@ -119,7 +164,7 @@ def _pile_regions(image, oversized, min_area, max_area):
         right, bottom = min(w, x + radius + 1), min(h, y + radius + 1)
         roi = np.s_[top:bottom, left:right]
         dy, dx = np.ogrid[top:bottom, left:right]
-        region = ((markers[roi] == label) & (mask[roi] > 0) & ((dx - x)**2 + (dy - y)**2 <= radius**2))
+        region = (markers[roi] == label) & (mask[roi] > 0) & ((dx - x) ** 2 + (dy - y) ** 2 <= radius**2)
         region = region.astype(np.uint8) * 255
         area = cv2.countNonZero(region)
         _, _, bw, bh = cv2.boundingRect(region)
@@ -137,12 +182,12 @@ def find_beans(
     """Return one crop per bean, ordered top-to-bottom then left-to-right."""
     h, w = image_bgr.shape[:2]
     mask = foreground_mask(image_bgr)
+    min_area, max_area = min_area_frac * h * w, max_area_frac * h * w
     if split:
-        labels = split_touching(mask)
+        labels = label_beans(mask, min_area, max_area)
     else:
         _, labels = cv2.connectedComponents(mask)
 
-    min_area, max_area = min_area_frac * h * w, max_area_frac * h * w
     found = []
 
     def add_crop(left, top, region):
@@ -151,7 +196,7 @@ def find_beans(
         x1, y1 = min(left + x + bw + pad, w), min(top + y + bh + pad, h)
         crop_mask = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
         dx, dy = left + x - x0, top + y - y0
-        crop_mask[dy:dy + bh, dx:dx + bw] = region[y:y + bh, x:x + bw]
+        crop_mask[dy : dy + bh, dx : dx + bw] = region[y : y + bh, x : x + bw]
         crop = image_bgr[y0:y1, x0:x1].copy()
         crop[crop_mask == 0] = 255
         found.append(((y0 // 20, x0), (x0, y0, x1 - x0, y1 - y0), cv2.countNonZero(crop_mask), crop, crop_mask))
@@ -170,6 +215,58 @@ def find_beans(
 
     found.sort(key=lambda f: f[0])
     return [BeanCrop(i, bbox, area, crop, m) for i, (_, bbox, area, crop, m) in enumerate(found)]
+
+
+def touching_fraction(image_bgr: np.ndarray, max_area_frac: float = 0.05) -> float:
+    """Share of the bean area that sits in clumps too large to be one bean.
+
+    Beans in such clumps touch or overlap, so their crops can be partial,
+    hold two beans or be missed. Intake warns the inspector above a threshold.
+    """
+    mask = foreground_mask(image_bgr)
+    total = cv2.countNonZero(mask)
+    if not total:
+        return 0.0
+    labels = split_touching(mask)
+    areas = np.bincount(labels[labels > 0].ravel())[1:]
+    limit = max_area_frac * mask.shape[0] * mask.shape[1]
+    return float(areas[areas > limit].sum() / total)
+
+
+def extend_background(image_bgr: np.ndarray) -> np.ndarray:
+    """Give a tightly cropped bean photo a background border in its brightest corner colour."""
+    h, w = image_bgr.shape[:2]
+    k = max(3, min(h, w) // 12)
+    corners = np.concatenate(
+        [c.reshape(-1, 3) for c in (image_bgr[:k, :k], image_bgr[:k, -k:], image_bgr[-k:, :k], image_bgr[-k:, -k:])]
+    )
+    background = corners[corners.sum(axis=1).argsort()[-max(1, len(corners) // 4) :]].mean(axis=0)
+    p = max(h, w) // 5
+    return cv2.copyMakeBorder(image_bgr, p, p, p, p, cv2.BORDER_CONSTANT, value=background.tolist())
+
+
+def isolate_bean(image_bgr: np.ndarray, pad: int = 6, min_diff: float = 18.0, extend: bool = False) -> np.ndarray:
+    """Crop the largest object in a single-bean photo the way find_beans crops a tray bean.
+
+    The background becomes white, as in intake crops, so a model trained on
+    public single-bean photos sees the same kind of input as in the app.
+    Returns the input unchanged when no object stands out from the border.
+    """
+    if extend:
+        image_bgr = extend_background(image_bgr)
+    mask = foreground_mask(image_bgr, min_diff=min_diff)
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    if n < 2:
+        return image_bgr
+    label = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    x, y, bw, bh, area = stats[label]
+    h, w = mask.shape
+    if area < 0.01 * h * w:
+        return image_bgr
+    x0, y0, x1, y1 = max(x - pad, 0), max(y - pad, 0), min(x + bw + pad, w), min(y + bh + pad, h)
+    crop = image_bgr[y0:y1, x0:x1].copy()
+    crop[labels[y0:y1, x0:x1] != label] = 255
+    return crop
 
 
 def crop_photo(photo: Path, out_dir: Path, size: int | None = 224) -> list[Path]:

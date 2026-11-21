@@ -36,3 +36,12 @@
   .login-sheet { padding:30px 16px 40px; align-items:start }
   .login-intro { margin-bottom:24px }
 }
+.login-notice { color:var(--forest); background:#e6eedd; padding:10px 14px; border-radius:6px }
+.login-switch { margin-top:22px; color:var(--muted) }
+.login-form small { display:block; margin-top:6px }
+.access { border:0; padding:0; margin:22px 0 0 }
+.access legend { font-weight:700; padding:0; margin-bottom:8px }
+.access .choice { display:flex; gap:12px; align-items:flex-start; font-weight:400; margin:0 0 8px; padding:12px 14px; border:1px solid var(--stone); border-radius:8px; background:#fffef8; cursor:pointer }
+.access .choice:has(input:checked) { border-color:var(--forest); box-shadow:inset 0 0 0 1px var(--forest) }
+.access .choice input { width:20px; min-height:20px; height:20px; margin:2px 0 0; accent-color:var(--forest); flex-shrink:0 }
+.access .choice span { color:var(--forest) }

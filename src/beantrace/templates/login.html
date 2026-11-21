@@ -18,6 +18,7 @@
       <form method="post" class="login-form" action="{{ url_for('login') }}">
         <h1 id="sign-in-title">Sign in</h1>
         <p class="login-intro">Open your lot register and tray inspections.</p>
+        {% if notice == 'requested' %}<p class="login-notice" role="status">Request sent. You can sign in once an admin approves your account.</p>{% endif %}
         {% if error %}<p class="login-error" role="alert">{{ error }}</p>{% endif %}
         <input type="hidden" name="csrf" value="{{ session.csrf }}">
         <label for="username">Username</label>
@@ -28,6 +29,7 @@
           <button id="reveal" hidden type="button" aria-controls="password" aria-label="Show password">Show</button>
         </div>
         <button class="login-submit" type="submit">Sign in <span aria-hidden="true">→</span></button>
+        <p class="login-switch">New to this roastery? <a href="{{ url_for('signup') }}">Request an account</a></p>
       </form>
     </section>
   </main>
