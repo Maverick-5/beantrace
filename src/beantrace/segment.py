@@ -1,8 +1,8 @@
 """Find individual beans in a photo and crop them.
 
-Assumes the photo rig in the README: beans spread out, not touching, on a
-plain light background under even light. Touching beans are split with a
-distance-transform watershed, which handles light contact but not piles.
+Separate beans on a light tray give the most reliable crops. For a dark pile
+on a light background, local surface highlights provide candidate centres
+for a second watershed pass. Overlapping and hidden beans need human review.
 """
 
 from __future__ import annotations
@@ -63,6 +63,70 @@ def split_touching(mask: np.ndarray, min_distance_ratio: float = 0.5) -> np.ndar
     return markers - 1  # background becomes 0 again (it was label 1)
 
 
+def _pile_regions(image, oversized, min_area, max_area):
+    """Yield local masks for visible surfaces within an oversized foreground region."""
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    threshold, dark = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+    border = np.concatenate((blurred[0], blurred[-1], blurred[:, 0], blurred[:, -1]))
+    if np.median(border) <= threshold:
+        return
+    # Keep the silhouette, including pale beans surrounded by darker neighbours.
+    dark = cv2.morphologyEx(dark, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+    contours, _ = cv2.findContours(dark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    silhouette = np.zeros_like(gray)
+    cv2.drawContours(silhouette, [c for c in contours if cv2.contourArea(c) > max_area], -1, 255, cv2.FILLED)
+    mask = cv2.bitwise_and(silhouette, oversized)
+    if cv2.countNonZero(mask) <= max_area:
+        return
+
+    # Match the smoothing scale to the minimum plausible bean radius. Normalize
+    # each blur by foreground weight so the bright tray does not create edge peaks.
+    sigma = max(1.5, 0.88 * np.sqrt(min_area / np.pi))
+    weight = (mask > 0).astype(np.float32)
+    intensity = gray * weight
+
+    def smooth(scale):
+        numerator = cv2.GaussianBlur(intensity, (0, 0), scale)
+        denominator = cv2.GaussianBlur(weight, (0, 0), scale)
+        return numerator / np.maximum(denominator, 1e-5)
+
+    response = smooth(sigma) - smooth(2.4 * sigma)
+    window = 2 * round(1.6 * sigma) + 1
+    maxima = cv2.dilate(response, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (window, window)))
+    interior = cv2.distanceTransform(mask, cv2.DIST_L2, 5) > 0.9 * sigma
+    peaks = ((response == maxima) & (response > 3.5) & interior).astype(np.uint8)
+    _, _, _, centres = cv2.connectedComponentsWithStats(peaks)
+    candidates = centres[1:].round().astype(int).tolist()
+    allowed = interior.astype(np.uint8)
+    seeds = []
+    markers = np.zeros(mask.shape, np.int32)
+    markers[mask == 0] = 1
+    for x, y in sorted(candidates, key=lambda pt: -response[pt[1], pt[0]]):
+        if allowed[y, x]:
+            seeds.append((x, y))
+            cv2.circle(markers, (x, y), max(1, round(0.65 * sigma)), len(seeds) + 1, -1)
+            cv2.circle(allowed, (x, y), round(3.65 * sigma), 0, -1)
+    if len(seeds) < 3:
+        return
+    cv2.watershed(cv2.GaussianBlur(image, (5, 5), 0), markers)
+    # Limit growth near low-contrast boundaries; one crop cannot represent a
+    # whole connected pile. Only allocate masks in the neighbourhood of each seed.
+    radius = round(4.25 * sigma)
+    h, w = mask.shape
+    for label, (x, y) in enumerate(seeds, 2):
+        left, top = max(0, x - radius), max(0, y - radius)
+        right, bottom = min(w, x + radius + 1), min(h, y + radius + 1)
+        roi = np.s_[top:bottom, left:right]
+        dy, dx = np.ogrid[top:bottom, left:right]
+        region = ((markers[roi] == label) & (mask[roi] > 0) & ((dx - x)**2 + (dy - y)**2 <= radius**2))
+        region = region.astype(np.uint8) * 255
+        area = cv2.countNonZero(region)
+        _, _, bw, bh = cv2.boundingRect(region)
+        if min_area <= area <= max_area and area >= 0.42 * bw * bh and max(bw, bh) <= 3 * min(bw, bh):
+            yield left, top, region
+
+
 def find_beans(
     image_bgr: np.ndarray,
     min_area_frac: float = 0.0005,
@@ -80,18 +144,29 @@ def find_beans(
 
     min_area, max_area = min_area_frac * h * w, max_area_frac * h * w
     found = []
-    for label in range(1, int(labels.max()) + 1):
-        region = (labels == label).astype(np.uint8) * 255
-        area = int(cv2.countNonZero(region))
-        if not (min_area <= area <= max_area):
-            continue
+
+    def add_crop(left, top, region):
         x, y, bw, bh = cv2.boundingRect(region)
-        x0, y0 = max(x - pad, 0), max(y - pad, 0)
-        x1, y1 = min(x + bw + pad, w), min(y + bh + pad, h)
-        crop_mask = region[y0:y1, x0:x1]
+        x0, y0 = max(left + x - pad, 0), max(top + y - pad, 0)
+        x1, y1 = min(left + x + bw + pad, w), min(top + y + bh + pad, h)
+        crop_mask = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+        dx, dy = left + x - x0, top + y - y0
+        crop_mask[dy:dy + bh, dx:dx + bw] = region[y:y + bh, x:x + bw]
         crop = image_bgr[y0:y1, x0:x1].copy()
         crop[crop_mask == 0] = 255
-        found.append(((y0 // 20, x0), (x0, y0, x1 - x0, y1 - y0), area, crop, crop_mask))
+        found.append(((y0 // 20, x0), (x0, y0, x1 - x0, y1 - y0), cv2.countNonZero(crop_mask), crop, crop_mask))
+
+    oversized = np.zeros_like(mask)
+    for label in range(1, int(labels.max()) + 1):
+        region = (labels == label).astype(np.uint8) * 255
+        area = cv2.countNonZero(region)
+        if min_area <= area <= max_area:
+            add_crop(0, 0, region)
+        elif split and area > max_area:
+            cv2.bitwise_or(oversized, region, dst=oversized)
+    if cv2.countNonZero(oversized):
+        for left, top, region in _pile_regions(image_bgr, oversized, min_area, max_area):
+            add_crop(left, top, region)
 
     found.sort(key=lambda f: f[0])
     return [BeanCrop(i, bbox, area, crop, m) for i, (_, bbox, area, crop, m) in enumerate(found)]
