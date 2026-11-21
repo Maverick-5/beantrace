@@ -1,0 +1,209 @@
+"""Fine-tune a pretrained CNN on single-bean crops.
+
+    python -m beantrace.train --config configs/default.yaml --labels data/labels.csv
+
+Trains one model per target ("label" for defect class, "species" for
+arabica/robusta). The best epoch on validation macro F1 is kept and then
+scored once on the held-out test lots.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+import torch
+import yaml
+from PIL import Image
+from torch import nn
+from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
+from torchvision import transforms
+
+from . import metrics
+from .classes import CLASS_NAMES, SPECIES
+from .dataset import Sample, read_labels, split_by_lot
+
+TARGETS = {"label": list(CLASS_NAMES), "species": list(SPECIES)}
+
+
+@dataclass
+class TrainConfig:
+    model: str = "mobilenetv3_large_100"
+    pretrained: bool = True
+    target: str = "label"
+    image_size: int = 224
+    epochs: int = 25
+    batch_size: int = 32
+    lr: float = 3e-4
+    weight_decay: float = 1e-4
+    balanced_sampling: bool = True
+    num_workers: int = 2
+    seed: int = 42
+    out_dir: str = "runs/cnn"
+    extra: dict = field(default_factory=dict)
+
+    @classmethod
+    def from_yaml(cls, path: Path | None, **overrides) -> TrainConfig:
+        data = yaml.safe_load(Path(path).read_text()) if path else {}
+        data.update({k: v for k, v in overrides.items() if v is not None})
+        known = {f for f in cls.__dataclass_fields__}
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(**{k: v for k, v in data.items() if k in known}, extra=extra)
+
+
+class BeanDataset(Dataset):
+    def __init__(self, samples: list[Sample], target: str, tf):
+        self.samples, self.target, self.tf = samples, target, tf
+        self.classes = TARGETS[target]
+        self.index = {c: i for i, c in enumerate(self.classes)}
+
+    def __len__(self) -> int:
+        return len(self.samples)
+
+    def __getitem__(self, i):
+        s = self.samples[i]
+        img = Image.open(s.path).convert("RGB")
+        return self.tf(img), self.index[getattr(s, self.target)]
+
+
+def build_transforms(size: int):
+    norm = transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+    train = transforms.Compose(
+        [
+            transforms.RandomResizedCrop(size, scale=(0.8, 1.0)),
+            transforms.RandomHorizontalFlip(),
+            transforms.RandomVerticalFlip(),
+            transforms.RandomRotation(180, fill=255),
+            # Mild colour jitter only: colour is the main defect signal, so heavy
+            # jitter would teach the model to ignore it.
+            transforms.ColorJitter(brightness=0.15, contrast=0.15, saturation=0.05, hue=0.0),
+            transforms.ToTensor(),
+            norm,
+        ]
+    )
+    test = transforms.Compose([transforms.Resize((size, size)), transforms.ToTensor(), norm])
+    return train, test
+
+
+def build_model(name: str, num_classes: int, pretrained: bool) -> nn.Module:
+    import timm
+
+    return timm.create_model(name, pretrained=pretrained, num_classes=num_classes)
+
+
+def seed_everything(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+
+def predict(model: nn.Module, loader: DataLoader, device) -> tuple[list[int], list[int]]:
+    model.eval()
+    ys, ps = [], []
+    with torch.no_grad():
+        for x, y in loader:
+            ps += model(x.to(device)).argmax(1).cpu().tolist()
+            ys += y.tolist()
+    return ys, ps
+
+
+def run(cfg: TrainConfig, labels_csv: Path) -> dict:
+    seed_everything(cfg.seed)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    out = Path(cfg.out_dir) / f"{cfg.target}_{cfg.model}"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "config.json").write_text(json.dumps(asdict(cfg), indent=2))
+
+    splits = split_by_lot(read_labels(labels_csv), seed=cfg.seed)
+    tf_train, tf_test = build_transforms(cfg.image_size)
+    ds = {
+        "train": BeanDataset(splits["train"], cfg.target, tf_train),
+        "val": BeanDataset(splits["val"], cfg.target, tf_test),
+        "test": BeanDataset(splits["test"], cfg.target, tf_test),
+    }
+    classes = ds["train"].classes
+
+    sampler = None
+    if cfg.balanced_sampling:
+        y = [ds["train"].index[getattr(s, cfg.target)] for s in splits["train"]]
+        counts = np.bincount(y, minlength=len(classes)).astype(float)
+        weights = [1.0 / counts[c] for c in y]
+        sampler = WeightedRandomSampler(weights, num_samples=len(y), replacement=True)
+
+    kw = dict(batch_size=cfg.batch_size, num_workers=cfg.num_workers)
+    loaders = {
+        "train": DataLoader(ds["train"], sampler=sampler, shuffle=sampler is None, **kw),
+        "val": DataLoader(ds["val"], **kw),
+        "test": DataLoader(ds["test"], **kw),
+    }
+
+    model = build_model(cfg.model, len(classes), cfg.pretrained).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(cfg.epochs, 1))
+    loss_fn = nn.CrossEntropyLoss(label_smoothing=0.05)
+
+    best_f1, history = -1.0, []
+    for epoch in range(1, cfg.epochs + 1):
+        model.train()
+        t0, total = time.time(), 0.0
+        for x, y in loaders["train"]:
+            opt.zero_grad()
+            loss = loss_fn(model(x.to(device)), y.to(device))
+            loss.backward()
+            opt.step()
+            total += loss.item() * len(y)
+        sched.step()
+
+        yv, pv = predict(model, loaders["val"], device)
+        rep = metrics.summarise([classes[i] for i in yv], [classes[i] for i in pv], classes)
+        history.append({"epoch": epoch, "train_loss": total / len(ds["train"]), "val_macro_f1": rep["macro_f1"]})
+        print(
+            f"epoch {epoch:3d}  loss {history[-1]['train_loss']:.4f}  "
+            f"val macro F1 {rep['macro_f1']:.3f}  ({time.time() - t0:.0f}s)"
+        )
+        if rep["macro_f1"] > best_f1:
+            best_f1 = rep["macro_f1"]
+            torch.save({"state_dict": model.state_dict(), "classes": classes, "config": asdict(cfg)}, out / "best.pt")
+
+    (out / "history.json").write_text(json.dumps(history, indent=2))
+
+    ckpt = torch.load(out / "best.pt", map_location=device)
+    model.load_state_dict(ckpt["state_dict"])
+    results = {}
+    for split in ("val", "test"):
+        ys, ps = predict(model, loaders[split], device)
+        rep = metrics.summarise([classes[i] for i in ys], [classes[i] for i in ps], classes)
+        metrics.print_summary(f"{cfg.model}/{split}", rep)
+        metrics.save(rep, out / f"{split}_metrics.json")
+        results[split] = rep
+    return results
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--config", type=Path, default=None)
+    p.add_argument("--labels", type=Path, required=True)
+    p.add_argument("--model")
+    p.add_argument("--target", choices=sorted(TARGETS))
+    p.add_argument("--epochs", type=int)
+    p.add_argument("--out-dir")
+    p.add_argument("--no-pretrained", action="store_true", help="Train from scratch (offline or tests)")
+    a = p.parse_args(argv)
+    cfg = TrainConfig.from_yaml(
+        a.config,
+        model=a.model,
+        target=a.target,
+        epochs=a.epochs,
+        out_dir=a.out_dir,
+        pretrained=False if a.no_pretrained else None,
+    )
+    run(cfg, a.labels)
+
+
+if __name__ == "__main__":
+    main()
