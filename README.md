@@ -128,7 +128,7 @@ It is a MobileNetV3 trained on 1,211 green-bean photos (a Kaggle subset of USK-C
 
 These are public-dataset numbers for beans spread apart. Burnt and insect/mould beans have only about 50 training photos each and are the least reliable. Partner-labelled deliveries are still needed to measure the model on the roastery's own beans and phone. The green part of the training data is non-commercial (USK-Coffee).
 
-When more than a quarter of the bean area is in touching clumps, the review page warns that crops and calls are unreliable. The cropper splits a blob only when it is pinched or clearly larger than a typical bean, so long single beans are not cut in two.
+When more than a quarter of the bean area is in touching clumps, the review page warns that crops and calls are unreliable. A crate or basket packed to the brim, such as a picked batch of cherries, shows no tray between the objects. The cropper then measures the object size from the photo, finds the dark shadow lines between neighbours and crops one region per visible cherry; hidden cherries underneath are not counted. The bean check is not trained on cherries, so its calls on these crops are meaningless until a ripeness model exists (roadmap phase 4). The cropper splits a blob only when it is pinched or clearly larger than a typical bean, so long single beans are not cut in two.
 
 Retrain with `beantrace-public train --dataset bean --data <green dataset> --roasted-data <roasted dataset>` (or the Colab notebook), then `beantrace-public export --checkpoint <run>/best.pt --out models/bean` and deploy.
 

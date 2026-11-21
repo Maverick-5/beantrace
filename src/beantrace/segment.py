@@ -2,7 +2,10 @@
 
 Separate beans on a light tray give the most reliable crops. For a dark pile
 on a light background, local surface highlights provide candidate centres
-for a second watershed pass. Overlapping and hidden beans need human review.
+for a second watershed pass. A container packed to the brim (a crate of
+picked cherries) shows no background at all, so the shadow lines between
+neighbours mark out each object instead. Overlapping and hidden beans need
+human review.
 """
 
 from __future__ import annotations
@@ -172,6 +175,112 @@ def _pile_regions(image, oversized, min_area, max_area):
             yield left, top, region
 
 
+def packed_spacing(gray: np.ndarray, mask: np.ndarray) -> float | None:
+    """Typical centre-to-centre distance of objects packed edge to edge, in pixels.
+
+    In a crate or basket filled to the brim, round objects repeat at roughly
+    one diameter. The radial autocorrelation of brightness then falls to a
+    minimum and rises again at that distance. Returns None when no such
+    repeat is found, for example on a flat surface.
+    """
+    x, y, w, h = cv2.boundingRect(mask)
+    if min(w, h) < 32:
+        return None
+    inside = mask[y : y + h, x : x + w] > 0
+    patch = gray[y : y + h, x : x + w].astype(np.float32)
+    patch = np.where(inside, patch - patch[inside].mean(), 0) * np.outer(np.hanning(h), np.hanning(w))
+    if not patch.any():
+        return None
+    spectrum = np.fft.rfft2(patch, s=(2 * h, 2 * w))
+    corr = np.fft.fftshift(np.fft.irfft2(np.abs(spectrum) ** 2, s=(2 * h, 2 * w)))
+    yy, xx = np.indices(corr.shape)
+    radius = np.hypot(yy - h, xx - w).astype(int).ravel()
+    profile = np.bincount(radius, corr.ravel()) / np.maximum(np.bincount(radius), 1)
+    profile = profile[: min(w, h) // 3] / profile[0]
+    falling = np.flatnonzero(np.diff(profile) > 0)
+    if not len(falling):
+        return None
+    low = int(falling[0])  # first minimum: roughly the gap between neighbours
+    window = profile[low : min(len(profile), 4 * max(low, 2))]
+    peak = low + int(np.argmax(window))
+    if peak <= low or profile[peak] - profile[low] < 0.01:
+        return None
+    return float(peak)
+
+
+PILE_MESH = 0.3  # share of gap pixels around a point inside a packed pile; smooth container walls have almost none
+GAP_CONTRAST = 8.0  # black-hat on 40 * ln(lightness); 8 means a gap at least ~20 % darker than its surroundings
+
+
+def _packed_regions(image, pile):
+    """Yield one mask per visible object in a pile packed edge to edge, such as a full crate of cherries.
+
+    No background shows between the objects, so there are no outlines to
+    follow. The dark shadow lines between neighbours are found instead, on a
+    log brightness scale so that the faint gaps between dark (overripe) cherries
+    count as much as the gaps between bright ones. Each local maximum of the
+    distance from those lines seeds one object, at the spacing measured from
+    the photo itself.
+    """
+    lightness = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)[..., 0].astype(np.float32)
+    spacing = packed_spacing(lightness, pile)
+    if spacing is None or spacing < 8:
+        return
+    radius = spacing / 2
+    log_light = 40 * np.log1p(cv2.GaussianBlur(lightness, (0, 0), 1.0))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(0.6 * spacing) | 1,) * 2)
+    gaps = cv2.morphologyEx(log_light, cv2.MORPH_BLACKHAT, kernel) > GAP_CONTRAST
+    # Keep the body of the pile: the area covered by a dense mesh of gap lines. With
+    # no plain background in view, the border colour also marks the lit container
+    # walls, slots, rim, floor and feet as foreground. Those are smooth, or striped
+    # in strips narrower than a couple of objects.
+    window = (2 * round(spacing),) * 2
+    meshed = (cv2.blur(gaps.astype(np.float32), window) > PILE_MESH).astype(np.uint8) * 255
+    body = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(1.5 * spacing) | 1,) * 2)
+    meshed = cv2.morphologyEx(cv2.bitwise_and(meshed, pile), cv2.MORPH_OPEN, body)
+    n, parts, stats, _ = cv2.connectedComponentsWithStats(meshed)
+    if n < 2:
+        return
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    pile = np.isin(parts, 1 + np.flatnonzero(areas >= 0.5 * areas.max())).astype(np.uint8) * 255
+    surface = (pile > 0) & ~gaps
+    distance = cv2.distanceTransform(surface.astype(np.uint8), cv2.DIST_L2, 5)
+    distance = cv2.GaussianBlur(distance, (0, 0), radius / 4)
+    window = int(0.7 * spacing) | 1
+    maxima = cv2.dilate(distance, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (window, window)))
+    peaks = ((distance == maxima) & (distance > 0.15 * radius) & surface).astype(np.uint8)
+    _, _, _, centres = cv2.connectedComponentsWithStats(peaks)
+    seeds = centres[1:].round().astype(int).tolist()
+    if len(seeds) < 3:
+        return
+    markers = np.zeros(pile.shape, np.int32)
+    for label, (x, y) in enumerate(seeds, 2):
+        cv2.circle(markers, (x, y), max(1, round(0.25 * radius)), label, -1)
+    # Split the pile between the seeds over a signed distance: downhill into each
+    # surface, uphill to the middle of each gap line. Borders then settle on the gaps
+    # rather than on colour patches or highlights inside an object, and no seed can
+    # flood along the connected network of gaps.
+    inward = cv2.distanceTransform((~surface).astype(np.uint8), cv2.DIST_L2, 5)
+    relief = cv2.normalize(inward - distance, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    cv2.watershed(cv2.cvtColor(relief, cv2.COLOR_GRAY2BGR), markers)
+    expected = np.pi * radius**2
+    reach = round(1.1 * radius)  # a cell never extends past the neighbouring objects
+    h, w = pile.shape
+    for label, (x, y) in enumerate(seeds, 2):
+        left, top = max(0, x - reach), max(0, y - reach)
+        right, bottom = min(w, x + reach + 1), min(h, y + reach + 1)
+        roi = np.s_[top:bottom, left:right]
+        dy, dx = np.ogrid[top:bottom, left:right]
+        region = (markers[roi] == label) & (pile[roi] > 0) & ((dx - x) ** 2 + (dy - y) ** 2 <= reach**2)
+        region = cv2.morphologyEx(region.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        area = cv2.countNonZero(region)
+        if not area:
+            continue
+        _, _, bw, bh = cv2.boundingRect(region)
+        if 0.25 * expected <= area <= 1.3 * expected and max(bw, bh) <= 2.5 * min(bw, bh):
+            yield left, top, region
+
+
 def find_beans(
     image_bgr: np.ndarray,
     min_area_frac: float = 0.0005,
@@ -210,7 +319,18 @@ def find_beans(
         elif split and area > max_area:
             cv2.bitwise_or(oversized, region, dst=oversized)
     if cv2.countNonZero(oversized):
-        for left, top, region in _pile_regions(image_bgr, oversized, min_area, max_area):
+        pile = list(_pile_regions(image_bgr, oversized, min_area, max_area))
+        # A container packed to the brim shows no tray, and highlights alone miss its
+        # dark objects. Read it from the gaps between objects instead, over the whole
+        # connected foreground: the pieces split off above would duplicate those crops.
+        _, components = cv2.connectedComponents(mask)
+        touched = np.unique(components[oversized > 0])
+        whole = np.isin(components, touched[touched > 0]).astype(np.uint8) * 255
+        packed = list(_packed_regions(image_bgr, whole))
+        if len(packed) > len(pile):
+            pile = packed
+            found = [f for f in found if not whole[f[1][1] + f[1][3] // 2, f[1][0] + f[1][2] // 2]]
+        for left, top, region in pile:
             add_crop(left, top, region)
 
     found.sort(key=lambda f: f[0])
