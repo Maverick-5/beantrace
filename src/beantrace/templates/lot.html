@@ -2,7 +2,7 @@
 {% block title %}{{ lot.name }}{% endblock %}
 {% block body %}
 <a class="back" href="{{ url_for('home') }}">Lot register</a>
-<div class="lot-head"><div><h1>{{ lot.name }}</h1><p>Scan the QR on this device’s network to reopen this lot.</p></div>
+<div class="lot-head"><div><h1>{{ lot.name }}</h1><p>Scan the QR to reopen this lot.</p></div>
 <a class="qr" href="{{ url_for('qr', lot_id=lot.id) }}"><img src="{{ url_for('qr', lot_id=lot.id) }}" alt="QR label for {{ lot.name }}"></a></div>
 <form class="panel" method="post" enctype="multipart/form-data" action="{{ url_for('upload', lot_id=lot.id) }}">
   <input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="upload_id" value="{{ upload_id }}">
@@ -12,6 +12,7 @@
   <input hidden type="file" id="camera-photo" accept="image/*" capture="environment" onchange="if (this.files.length) document.getElementById('photo').files = this.files">
   <button class="camera" type="button" onclick="document.getElementById('camera-photo').click()">Use camera</button>
   <button>Find beans</button>
+{% if cloud %}<p id="transfer-status" role="status"></p><script src="{{ url_for('static', filename='upload.js') }}" defer></script>{% endif %}
 </form>
 <h2>Inspection history</h2>
 {% for r in records %}<a class="row" href="{{ url_for('review', record_id=r.id) }}"><strong>{{ r.created[:10] }} · {{ r.created[11:19] }} UTC</strong><span>{{ 'Saved' if r.saved else 'Awaiting review' }}</span></a>

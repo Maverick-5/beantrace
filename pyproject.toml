@@ -21,6 +21,8 @@ dependencies = [
 
 [project.optional-dependencies]
 train = ["torch>=2.1", "torchvision>=0.16", "timm>=0.9"]
+colab = ["requests>=2.31", "timm>=0.9", "torch>=2.1", "torchvision>=0.16"]
+cloud = ["vercel==0.13.1"]
 dev = ["pytest>=7", "ruff>=0.4"]
 
 [project.scripts]
@@ -44,4 +46,4 @@ line-length = 120
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.setuptools.package-data]
-beantrace = ["templates/*.html", "static/*.css"]
+beantrace = ["templates/*.html", "static/*.css", "static/*.js"]

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Original tray photo{% endblock %}
+{% block body %}
+<a href="{{ url_for('review',record_id=record_id) }}" class="back">Inspection</a><h1>Original tray photo</h1>
+<p id="progress" role="status">Loading photo…</p><img class="tray" id="original" alt="Original tray photograph" hidden>
+<script>
+(async () => {
+  const base = {{ url_for('asset',record_id=record_id,asset='info')|tojson }}.replace(/info$/, '');
+  const load = async (asset) => {const r=await fetch(base+asset); if(!r.ok) throw Error(); return r;};
+  const info = await (await load('info')).json(), parts = [];
+  for(let i=0;i<info.parts;i++) parts.push(await (await load('part-'+i)).arrayBuffer());
+  const bytes=new Uint8Array(parts[0]);
+  const type=bytes[0]===255?'image/jpeg':bytes[0]===137?'image/png':'image/webp';
+  const image=document.getElementById('original');
+  image.src=URL.createObjectURL(new Blob(parts,{type})); image.hidden=false;
+  document.getElementById('progress').hidden=true;
+})().catch(()=>{document.getElementById('progress').textContent='Could not retrieve the photo. Reload to try again.'});
+</script>
+{% endblock %}

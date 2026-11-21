@@ -2,6 +2,10 @@
 
 Phone-assisted green-bean defect inspection and QR-linked lot records for a single roastery. The transfer project tests what a phone camera can identify on new deliveries. An inspection reports the beans visible in one tray and preserves the roaster’s own assessment.
 
+## Hosted intake
+
+[Hosting, Google Drive and Colab setup](docs/hosting.md) · [Training notebook](notebooks/BeanTrace.ipynb).
+
 ## Run the intake app
 
 Use Python 3.10 or newer. From the repo root:

@@ -1,0 +1,305 @@
+"""Vercel intake. Each lot, tray and completed review has an immutable private Blob key."""
+
+import hashlib
+import hmac
+import io
+import json
+import os
+import re
+import secrets
+import uuid
+from collections import Counter
+from functools import lru_cache
+from zipfile import ZIP_STORED, ZipFile
+
+import cv2
+import qrcode
+from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
+
+from .classes import CLASS_NAMES
+from .grade import grade_sample
+from .intake import CHOICES, jpeg, now, read_tray
+from .segment import find_beans, square_pad
+
+ID = re.compile(r"[a-f0-9]{32}")
+CHUNK = 1024 * 1024
+MAX_PHOTO = 16 * CHUNK
+
+
+class PrivateBlobs:
+    def __init__(self):
+        from vercel.blob import sync
+
+        self.sdk = sync
+
+    def read(self, key):
+        from vercel.blob import BlobNotFoundError
+
+        try:
+            self.sdk.head_blob(key)
+            return self.sdk.get_blob(key, access="private").body
+        except BlobNotFoundError:
+            return None
+
+    def put_once(self, key, body):
+        from vercel.blob import BlobError
+
+        try:
+            self.sdk.put_blob(key, body, access="private", allow_overwrite=False, cache_control_max_age=60)
+        except BlobError:
+            # A concurrent writer or a retried completed upload may own this immutable key.
+            if self.read(key) is None:
+                raise
+
+    def keys(self, prefix):
+        return [blob.pathname for blob in self.sdk.query_blobs(prefix=prefix)]
+
+
+def photo_archive(raw, predictor=None):
+    image = read_tray(io.BytesIO(raw))
+    beans = find_beans(image)
+    suggestions = predictor(beans) if predictor else [None] * len(beans)
+    overview = image.copy()
+    stream = io.BytesIO()
+    manifest = {
+        "created": now(),
+        "model": predictor.version if predictor else None,
+        "crops": [],
+        "size": len(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+    with ZipFile(stream, "w", ZIP_STORED) as z:
+        for bean, suggestion in zip(beans, suggestions, strict=True):
+            x, y, w, h = bean.bbox
+            cv2.rectangle(overview, (x, y), (x + w - 1, y + h - 1), (42, 118, 32), 2)
+            for color, width in [((0, 0, 0), 3), ((255, 255, 255), 1)]:
+                cv2.putText(overview, str(bean.index + 1), (x, y + 15), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, width)
+            crop = cv2.resize(square_pad(bean.image), (224, 224), interpolation=cv2.INTER_AREA)
+            z.writestr(f"crops/{bean.index}.jpg", jpeg(crop))
+            manifest["crops"].append({"idx": bean.index, "suggested": suggestion, "box": bean.bbox})
+        z.writestr("overview.jpg", jpeg(overview))
+        z.writestr("manifest.json", json.dumps(manifest))
+    return stream.getvalue()
+
+
+def create_cloud(store, password, secret, predictor=None):
+    if not password or not secret:
+        raise ValueError("Hosted intake requires an operator password and a session key")
+    app = Flask(__name__)
+    app.config.update(
+        SECRET_KEY=secret, MAX_CONTENT_LENGTH=4_000_000, SESSION_COOKIE_SECURE=True, SESSION_COOKIE_SAMESITE="Lax"
+    )
+
+    @app.before_request
+    def protect():
+        auth = request.authorization
+        if (
+            not auth
+            or auth.username != "roaster"
+            or not hmac.compare_digest((auth.password or "").encode(), password.encode())
+        ):
+            return Response("Roastery sign-in required.", 401, {"WWW-Authenticate": 'Basic realm="BeanTrace"'})
+        if "csrf" not in session:
+            session["csrf"] = secrets.token_urlsafe(24)
+        if request.method == "POST":
+            token = request.headers.get("X-CSRF-Token") or request.form.get("csrf", "")
+            if not hmac.compare_digest(session["csrf"].encode(), token.encode()):
+                abort(403, "Reload the page and try again.")
+
+    @app.after_request
+    def private(response):
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    def valid(value):
+        if not ID.fullmatch(value):
+            abort(404)
+        return value
+
+    def record_key(record_id):
+        parts = record_id.split(".")
+        if len(parts) != 2:
+            abort(404)
+        return f"trays/{valid(parts[0])}/{valid(parts[1])}"
+
+    def require(key):
+        value = store.read(key)
+        if value is None:
+            abort(404)
+        return value
+
+    def lot_name(lot_id):
+        return require(f"lots/{valid(lot_id)}").decode()
+
+    @lru_cache(maxsize=3)
+    def archive(key):
+        return require(key + "/tray.zip")
+
+    def listing(lot_id=None):
+        prefix = "trays/" if lot_id is None else f"trays/{valid(lot_id)}/"
+        files = set(store.keys(prefix))
+        rows = []
+        for key in files:
+            if key.endswith("/tray.zip"):
+                _, lot, tray, _ = key.split("/")
+                rows.append({"id": lot + "." + tray, "lot": lot, "saved": f"trays/{lot}/{tray}/review.json" in files})
+        return rows
+
+    @app.get("/")
+    def home():
+        counts = Counter(r["lot"] for r in listing())
+        lots = []
+        for key in store.keys("lots/"):
+            lot = key.split("/")[-1]
+            lots.append({"id": lot, "name": lot_name(lot), "n": counts[lot]})
+        return render_template("home.html", lots=sorted(lots, key=lambda item: item["name"]))
+
+    @app.post("/lots")
+    def new_lot():
+        name = request.form.get("name", "").strip()
+        if not 1 <= len(name) <= 100:
+            abort(400, "Enter a lot identifier of 1 to 100 characters.")
+        lot_id = hashlib.sha256(name.encode()).hexdigest()[:32]
+        store.put_once("lots/" + lot_id, name.encode())
+        return redirect(url_for("lot", lot_id=lot_id), 303)
+
+    @app.get("/lots/<lot_id>")
+    def lot(lot_id):
+        name = lot_name(lot_id)
+        rows = listing(lot_id)
+        for row in rows:
+            key = record_key(row["id"])
+            row["created"] = require(key + "/created").decode()
+        return render_template(
+            "lot.html",
+            lot={"id": lot_id, "name": name},
+            records=sorted(rows, key=lambda r: r["created"], reverse=True),
+            upload_id=uuid.uuid4().hex,
+            cloud=True,
+        )
+
+    @app.get("/lots/<lot_id>/qr.png")
+    def qr(lot_id):
+        lot_name(lot_id)
+        stream = io.BytesIO()
+        qrcode.make(url_for("lot", lot_id=lot_id, _external=True)).save(stream, format="PNG")
+        return Response(stream.getvalue(), mimetype="image/png")
+
+    @app.post("/lots/<lot_id>/parts/<tray>/<int:index>")
+    def part(lot_id, tray, index):
+        lot_name(lot_id)
+        valid(tray)
+        data = request.get_data()
+        if not 0 <= index < MAX_PHOTO // CHUNK or not 0 < len(data) <= CHUNK:
+            abort(400)
+        digest = hashlib.sha256(data).hexdigest()
+        store.put_once(f"parts/{lot_id}/{tray}/{index}-{digest}", data)
+        return {"digest": digest}
+
+    @app.post("/lots/<lot_id>/photos")
+    def upload(lot_id):
+        lot_name(lot_id)
+        tray = valid(request.form.get("upload_id", ""))
+        rid = lot_id + "." + tray
+        key = record_key(rid)
+        if store.read(key + "/tray.zip") is None:
+            hashes = request.form.getlist("part")
+            if not 1 <= len(hashes) <= MAX_PHOTO // CHUNK or any(not re.fullmatch(r"[a-f0-9]{64}", h) for h in hashes):
+                abort(400, "Enable JavaScript and choose a JPEG, PNG or WebP photo up to 16 MiB.")
+            raw = b"".join(require(f"parts/{lot_id}/{tray}/{i}-{h}") for i, h in enumerate(hashes))
+            data = photo_archive(raw, predictor)
+            # Only publish the tray after its complete, content-addressed original and timestamp exist.
+            # Concurrent submissions with the same form ID must refer to the first accepted original.
+            spec = json.dumps(hashes).encode()
+            store.put_once(key + "/parts.json", spec)
+            if require(key + "/parts.json") != spec:
+                abort(409, "A different photo already used this form. Reopen the lot.")
+            store.put_once(key + "/created", now().encode())
+            store.put_once(key + "/tray.zip", data)
+        return redirect(url_for("review", record_id=rid), 303)
+
+    @app.route("/inspections/<record_id>", methods=["GET", "POST"])
+    def review(record_id):
+        key = record_key(record_id)
+        with ZipFile(io.BytesIO(archive(key))) as z:
+            m = json.loads(z.read("manifest.json"))
+        saved = store.read(key + "/review.json")
+        if request.method == "POST":
+            if saved is None:
+                labels = [request.form.get(f"bean_{c['idx']}") for c in m["crops"]]
+                missed = request.form.get("missed", type=int)
+                note = request.form.get("note", "").strip()
+                if (
+                    any(label not in CHOICES for label in labels)
+                    or missed is None
+                    or not 0 <= missed <= 100000
+                    or len(note) > 2000
+                ):
+                    abort(400, "Check the labels, missed count and note length.")
+                store.put_once(
+                    key + "/review.json",
+                    json.dumps(
+                        {"record": record_id, "labels": labels, "missed": missed, "saved": now(), "note": note}
+                    ).encode(),
+                )
+            return redirect(url_for("review", record_id=record_id), 303)
+        decision = json.loads(saved) if saved else {}
+        labels = decision.get("labels", [])
+        lot_id = record_id.split(".")[0]
+        r = {**m, **decision, "lot": lot_id, "name": lot_name(lot_id), "id": record_id}
+        crops = [{**c, "reviewed": labels[c["idx"]] if saved else None} for c in m["crops"]]
+        return render_template(
+            "review.html",
+            r=r,
+            crops=crops,
+            choices=CHOICES,
+            counts=grade_sample(x for x in labels if x in CLASS_NAMES),
+            uncertain=labels.count("uncertain"),
+            rejected=labels.count("not_a_bean"),
+        )
+
+    @app.get("/inspections/<record_id>/image/<kind>")
+    def tray_image(record_id, kind):
+        key = record_key(record_id)
+        if kind == "original":
+            return render_template("original.html", record_id=record_id)
+        entry = "overview.jpg" if kind == "overview" else f"crops/{kind}.jpg"
+        if kind != "overview" and not re.fullmatch(r"[0-9]{1,5}", kind):
+            abort(404)
+        with ZipFile(io.BytesIO(archive(key))) as z:
+            if entry not in z.namelist():
+                abort(404)
+            return Response(z.read(entry), mimetype="image/jpeg")
+
+    @app.get("/feed")
+    def feed():
+        return {"schema": 1, "records": sorted(r["id"] for r in listing() if r["saved"])}
+
+    @app.get("/feed/<record_id>/<asset>")
+    def asset(record_id, asset):
+        key = record_key(record_id)
+        if asset == "review.json":
+            return Response(require(key + "/review.json"), mimetype="application/json")
+        hashes = json.loads(require(key + "/parts.json"))
+        lot_id, tray = record_id.split(".")
+        if asset == "info":
+            with ZipFile(io.BytesIO(archive(key))) as z:
+                m = json.loads(z.read("manifest.json"))
+            return {"parts": len(hashes), "size": m["size"], "sha256": m["sha256"], "archive_size": len(archive(key))}
+        if re.fullmatch(r"part-[0-9]{1,2}", asset):
+            i = int(asset[5:])
+            if i < len(hashes):
+                return Response(require(f"parts/{lot_id}/{tray}/{i}-{hashes[i]}"), mimetype="application/octet-stream")
+        if re.fullmatch(r"archive-[0-9]{1,2}", asset):
+            i = int(asset[8:])
+            data = archive(key)[i * CHUNK : (i + 1) * CHUNK]
+            if data:
+                return Response(data, mimetype="application/octet-stream")
+        abort(404)
+
+    return app
+
+
+def from_environment():
+    return create_cloud(PrivateBlobs(), os.environ["BEANTRACE_PASSWORD"], os.environ["BEANTRACE_SESSION_KEY"])
