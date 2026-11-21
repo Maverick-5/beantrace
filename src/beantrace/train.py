@@ -119,7 +119,12 @@ def run(cfg: TrainConfig, labels_csv: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (out / "config.json").write_text(json.dumps(asdict(cfg), indent=2))
 
-    splits = split_by_lot(read_labels(labels_csv), seed=cfg.seed)
+    samples = read_labels(labels_csv)
+    if cfg.target == "species":
+        samples = [s for s in samples if s.species]
+    splits = split_by_lot(samples, seed=cfg.seed)
+    if cfg.target == "species" and any({s.species for s in group} != set(SPECIES) for group in splits.values()):
+        raise ValueError("Species comparison requires verified examples of both species in each lot-held-out split")
     tf_train, tf_test = build_transforms(cfg.image_size)
     ds = {
         "train": BeanDataset(splits["train"], cfg.target, tf_train),

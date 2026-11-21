@@ -135,7 +135,7 @@ def main(argv: list[str] | None = None) -> None:
         files += sorted(q for q in p.iterdir() if q.suffix.lower() in {".jpg", ".jpeg", ".png"}) if p.is_dir() else [p]
     total = 0
     for f in files:
-        n = len(crop_photo(f, args.out / f.stem, args.size or None))
+        n = len(crop_photo(f, args.out / f.resolve().parent.name / f.name, args.size or None))
         total += n
         print(f"{f.name}: {n} beans")
     print(f"Done: {total} crops from {len(files)} photos -> {args.out}")

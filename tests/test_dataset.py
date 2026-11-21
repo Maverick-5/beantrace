@@ -22,3 +22,9 @@ def test_bad_label_is_rejected(tmp_path):
     (tmp_path / "labels.csv").write_text("path,label,species,lot_id\na.png,banana,arabica,l1\n")
     with pytest.raises(ValueError, match="unknown label"):
         read_labels(tmp_path / "labels.csv")
+
+
+def test_defect_training_allows_unverified_species(tmp_path):
+    path = tmp_path / "labels.csv"
+    path.write_text("path,label,lot_id\na.png,normal,lot1\n")
+    assert read_labels(path)[0].species == ""
