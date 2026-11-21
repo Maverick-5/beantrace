@@ -46,4 +46,4 @@ line-length = 120
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.setuptools.package-data]
-beantrace = ["templates/*.html", "static/*.css", "static/*.js"]
+beantrace = ["templates/*.html", "static/*.css", "static/*.js", "static/*.svg", "static/*.png", "static/*.woff2", "static/OFL-*.txt"]

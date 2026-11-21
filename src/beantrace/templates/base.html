@@ -3,11 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#004225">
   <title>{% block title %}Lot register{% endblock %} · BeanTrace</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='intake.css') }}">
 </head>
 <body>
-  <header><div class="wrap mast"><a class="brand" href="{{ url_for('home') }}">BeanTrace</a><span>Roastery intake</span></div></header>
-  <main class="wrap">{% block body %}{% endblock %}</main>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap mast">
+      <a class="brand" href="{{ url_for('home') }}"><img src="{{ url_for('static', filename='coffee-patrol-mark.png') }}" alt="">BeanTrace</a>
+      <span>Roastery intake</span>
+    </div>
+    {% block masthead %}{% endblock %}
+  </header>
+  <main class="wrap" id="main">{% block body %}{% endblock %}</main>
 </body>
 </html>

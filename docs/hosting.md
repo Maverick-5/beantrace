@@ -16,7 +16,7 @@ After collecting reviewed examples across at least three independent lots, run t
 
 For copies between Colab sessions, use the supplied [Google Apps Script](../scripts/drive_mirror.gs). The trigger runs in the Drive owner's Google account.
 
-1. Open [Apps Script](https://script.google.com/home) and create a project. Paste the supplied script into its editor.
+1. Open your project in [Apps Script](https://script.google.com/home), or create one for a new installation. In **Editor → Files → Code.gs**, replace the placeholder with the full supplied script and click **Save project**. The function menu lists `installMirror` and `mirrorReviews` after the editor saves the code. If the menu stays empty, check that you pasted into a script (`.gs`) file and resolve any syntax error shown on save.
 2. In **Project settings → Script properties**, set `INTAKE_URL` to the stable HTTPS app origin, `BEANTRACE_PASSWORD` to the roastery operator password, and `INSPECTIONS_FOLDER_ID` to the ID of the existing **inspections** folder inside BeanTrace.
 3. Select **installMirror** in the editor, run it once and approve the Google permissions. It copies outstanding reviews, then installs one ten-minute trigger. Check **Executions** for success. Rerunning installation reuses the trigger. Remove the trigger under **Triggers** to stop background copies.
 

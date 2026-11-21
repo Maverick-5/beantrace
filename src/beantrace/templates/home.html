@@ -1,7 +1,9 @@
 {% extends "base.html" %}
+{% block masthead %}
+<div class="hero"><div class="wrap"><h1>Lot register</h1><p>Inspect a delivery or return to its tray photos and reviews.</p></div></div>
+{% endblock %}
 {% block body %}
-<h1>Lot register</h1>
-<form class="panel" method="post" action="{{ url_for('new_lot') }}">
+<form class="panel intake-entry" method="post" action="{{ url_for('new_lot') }}">
   <input type="hidden" name="csrf" value="{{ session.csrf }}">
   <label for="name">Delivery lot ID</label>
   <div class="inline"><input required maxlength="100" id="name" name="name" placeholder="e.g. Kandy-2026-017"><button>Open or create lot</button></div>
