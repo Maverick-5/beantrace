@@ -21,7 +21,7 @@ from sklearn.model_selection import GroupShuffleSplit
 
 from .classes import CLASS_NAMES, SPECIES
 
-REQUIRED_COLUMNS = ("path", "label", "species", "lot_id")
+REQUIRED_COLUMNS = ("path", "label", "lot_id")
 
 
 @dataclass(frozen=True)
@@ -44,9 +44,12 @@ def read_labels(csv_path: Path) -> list[Sample]:
         for i, row in enumerate(reader, start=2):
             if row["label"] not in CLASS_NAMES:
                 raise ValueError(f"{csv_path}:{i}: unknown label {row['label']!r}")
-            if row["species"] not in SPECIES:
+            species = (row.get("species") or "").strip()
+            if species and species not in SPECIES:
                 raise ValueError(f"{csv_path}:{i}: unknown species {row['species']!r}")
-            samples.append(Sample(root / row["path"], row["label"], row["species"], row["lot_id"]))
+            if not row["lot_id"].strip():
+                raise ValueError(f"{csv_path}:{i}: missing lot ID")
+            samples.append(Sample(root / row["path"], row["label"], species, row["lot_id"].strip()))
     if not samples:
         raise ValueError(f"{csv_path} has no rows")
     return samples

@@ -1,0 +1,38 @@
+.login-page { background:var(--linen) }
+.login-layout {
+  min-height:100vh; min-height:100svh; display:grid;
+  grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); padding:16px;
+}
+.estate {
+  display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between;
+  padding:clamp(28px,4.5vw,80px); border-radius:18px; isolation:isolate;
+  background:linear-gradient(180deg,rgba(12,33,23,.5),transparent 33%,transparent 54%,rgba(4,22,13,.8)),
+    url("estate.webp") 49% center / cover no-repeat, var(--forest);
+  color:var(--cream);
+}
+.estate .brand { color:var(--cream); font-size:clamp(1.65rem,2.5vw,2.35rem) }
+.estate-title { max-width:8em; font-size:clamp(3rem,6.8vw,8rem); line-height:1.02; letter-spacing:-.055em; font-weight:300 }
+.login-sheet { display:grid; place-items:center; padding:clamp(24px,5vw,84px) }
+.login-form { width:min(100%,390px) }
+.login-form h1 { margin:0; letter-spacing:-.055em; font-size:clamp(3rem,5vw,4.75rem) }
+.login-intro { margin:12px 0 36px; color:var(--muted); font-size:1.06rem }
+.login-form label { margin:18px 0 7px }
+.login-form input { min-height:52px; background:#fffef8 }
+.password-field { position:relative }
+.password-field input { padding-right:76px }
+.password-field button {
+  position:absolute; top:4px; bottom:4px; right:5px; min-height:44px;
+  background:transparent; color:var(--forest); border:0; border-radius:6px; padding:4px 12px;
+}
+.password-field button:hover { background:#eceee2 }
+.login-submit { margin-top:28px; width:100%; display:flex; align-items:center; justify-content:space-between; min-height:54px }
+.login-submit span { font-size:1.35rem; line-height:1 }
+.login-error { color:#8f251e; background:#ffebe4; padding:10px 14px; border-radius:6px }
+@media(max-width:700px) {
+  .login-layout { padding:10px; grid-template-columns:1fr; grid-template-rows:auto 1fr }
+  .estate { min-height:168px; height:clamp(168px,27svh,230px); padding:20px 24px; background-position:center 42%; border-radius:14px }
+  .estate .brand img { width:32px; height:32px }
+  .estate-title { max-width:none; font-size:2.65rem }
+  .login-sheet { padding:30px 16px 40px; align-items:start }
+  .login-intro { margin-bottom:24px }
+}

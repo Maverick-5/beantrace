@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#004225">
+  <title>Sign in · BeanTrace</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='intake.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='login.css') }}">
+</head>
+<body class="login-page">
+  <main class="login-layout">
+    <div class="estate">
+      <div class="brand"><img alt="" src="{{ url_for('static', filename='coffee-patrol-mark.png') }}">BeanTrace</div>
+      <div class="estate-title">Roastery intake</div>
+    </div>
+    <section class="login-sheet" aria-labelledby="sign-in-title">
+      <form method="post" class="login-form" action="{{ url_for('login') }}">
+        <h1 id="sign-in-title">Sign in</h1>
+        <p class="login-intro">Open your lot register and tray inspections.</p>
+        {% if error %}<p class="login-error" role="alert">{{ error }}</p>{% endif %}
+        <input type="hidden" name="csrf" value="{{ session.csrf }}">
+        <label for="username">Username</label>
+        <input id="username" name="username" value="{{ username|default('') }}" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+        <label for="password">Password</label>
+        <div class="password-field">
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <button id="reveal" hidden type="button" aria-controls="password" aria-label="Show password">Show</button>
+        </div>
+        <button class="login-submit" type="submit">Sign in <span aria-hidden="true">→</span></button>
+      </form>
+    </section>
+  </main>
+  <script src="{{ url_for('static', filename='login.js') }}" defer></script>
+</body>
+</html>

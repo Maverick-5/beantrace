@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#004225">
+  <title>{% block title %}Lot register{% endblock %} · BeanTrace</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='intake.css') }}">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap mast">
+      <a class="brand" href="{{ url_for('home') }}"><img src="{{ url_for('static', filename='coffee-patrol-mark.png') }}" alt="">BeanTrace</a>
+      <div class="mast-actions"><span>Roastery intake</span>
+        {% if session.get('operator') %}<form method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="sign-out">Sign out</button>
+        </form>{% endif %}
+      </div>
+    </div>
+    {% block masthead %}{% endblock %}
+  </header>
+  <main class="wrap" id="main">{% block body %}{% endblock %}</main>
+</body>
+</html>

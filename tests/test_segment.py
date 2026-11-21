@@ -25,3 +25,21 @@ def test_crop_background_is_white_and_square_pad_is_square():
 
 def test_blank_photo_has_no_beans():
     assert find_beans(np.full((200, 200, 3), 235, np.uint8)) == []
+
+
+def test_crop_cli_preserves_same_camera_name_across_lots(tmp_path):
+    import random
+
+    import cv2
+
+    from beantrace.segment import main
+
+    lots = [tmp_path / "A", tmp_path / "B"]
+    for i, lot in enumerate(lots, 1):
+        lot.mkdir()
+        img, _ = make_photo(["normal"] * i, random.Random(i))
+        cv2.imwrite(str(lot / "IMG_0001.jpg"), img)
+    out = tmp_path / "crops"
+    main([*map(str, lots), "--out", str(out)])
+    assert len(list((out / "A").rglob("*.png"))) == 1
+    assert len(list((out / "B").rglob("*.png"))) == 2

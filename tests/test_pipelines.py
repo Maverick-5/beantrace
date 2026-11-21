@@ -28,4 +28,14 @@ def test_cnn_smoke_run(synthetic, tmp_path):
     )
     results = run(cfg, synthetic / "labels.csv")
     assert 0.0 <= results["test"]["accuracy"] <= 1.0
-    assert list(tmp_path.glob("*/best.pt"))
+    import cv2
+
+    from beantrace.predict import DefectModel
+    from beantrace.segment import find_beans
+
+    predictor = DefectModel(next(tmp_path.glob("*/best.pt")))
+    photo = cv2.imread(str(next((synthetic / "photos").rglob("*.png"))))
+    beans = find_beans(photo)
+    suggestions = predictor(beans)
+    assert len(suggestions) == len(beans) > 0
+    assert set(suggestions) <= set(predictor.labels)

@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Inspection · {{ r.name }}{% endblock %}
+{% block body %}
+<a class="back" href="{{ url_for('lot', lot_id=r.lot) }}">Lot {{ r.name }}</a>
+<h1>{{ 'Saved inspection' if r.saved else 'Review the tray' }}</h1>
+<p>{{ r.created[:10] }} · {{ r.created[11:19] }} UTC{% if r.model %} · Model {{ r.model }}{% else %} · Manual labelling{% endif %}</p>
+{% if r.saved %}
+<section class="panel summary">
+  <h2>{{ counts.defect_beans }} of {{ counts.beans_seen }} classified bean{{ '' if counts.beans_seen == 1 else 's' }} flagged</h2>
+  <p>{{ uncertain }} uncertain · {{ rejected }} rejected crop{{ '' if rejected == 1 else 's' }} · {{ r.missed }} missed bean{{ '' if r.missed == 1 else 's' }}</p>
+  {% for label, n in counts.counts|dictsort %}<span class="count">{{ label.replace('_', ' ') }} <b>{{ n }}</b></span>{% endfor %}
+  {% if r.note %}<h3>Roaster’s assessment</h3><p class="note">{{ r.note }}</p>{% endif %}
+</section>
+{% endif %}
+<figure><img class="tray" src="{{ url_for('tray_image', record_id=r.id, kind='overview') }}" alt="Tray photo with numbered detections"><figcaption>{{ crops|length }} detected crop{{ '' if crops|length == 1 else 's' }} · <a href="{{ url_for('tray_image', record_id=r.id, kind='original') }}">Open original photo</a></figcaption></figure>
+{% if not r.saved and not crops %}<p class="empty">No crops found. Count the visible beans as missed, or open the lot to photograph another tray.</p>{% endif %}
+<form method="post">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  {% if crops %}<h2>{{ 'Reviewed beans' if r.saved else 'Check each crop' }}</h2>{% endif %}
+  <div class="grid">{% for c in crops %}
+    <div class="crop"><img loading="lazy" src="{{ url_for('tray_image', record_id=r.id, kind=c.idx) }}" alt="Crop {{ c.idx+1 }}">
+      <label for="bean_{{ c.idx }}">Crop {{ c.idx+1 }}</label>
+      {% if c.suggested %}<small>Suggested {{ c.suggested.replace('_',' ') }}</small>{% endif %}
+      {% if r.saved %}<strong>{{ c.reviewed.replace('_',' ') }}</strong>
+      {% else %}<select required id="bean_{{ c.idx }}" name="bean_{{ c.idx }}"><option value="">Choose label</option>
+        {% for x in choices %}<option value="{{ x }}" {{ 'selected' if x == c.suggested }}>{{ x.replace('_',' ') }}</option>{% endfor %}</select>{% endif %}
+    </div>{% endfor %}</div>
+  {% if not r.saved %}<div class="panel">
+    <label for="missed">How many beans did the cropper miss?</label><p>Count beans without a matching box, including extra beans inside a shared box.</p>
+    <input type="number" id="missed" name="missed" min="0" max="100000" required inputmode="numeric">
+    <label for="note">Roaster’s assessment <span>(optional)</span></label>
+    <textarea id="note" name="note" maxlength="2000" rows="3"></textarea>
+    <button>Save inspection</button></div>{% endif %}
+</form>
+{% endblock %}

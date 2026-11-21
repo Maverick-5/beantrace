@@ -1,0 +1,11 @@
+.git/
+.github/
+build/
+tests/
+data/
+runs/
+.venv/
+.env*
+*.sqlite3
+*.pt
+__pycache__/

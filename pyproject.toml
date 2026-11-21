@@ -14,13 +14,20 @@ dependencies = [
   "scikit-learn>=1.3",
   "pillow>=10",
   "pyyaml>=6",
+  "flask>=3.1",
+  "qrcode>=7.4",
+  "waitress>=3",
 ]
 
 [project.optional-dependencies]
 train = ["torch>=2.1", "torchvision>=0.16", "timm>=0.9"]
+colab = ["requests>=2.31", "timm>=0.9", "torch>=2.1", "torchvision>=0.16"]
+cloud = ["vercel==0.13.1"]
 dev = ["pytest>=7", "ruff>=0.4"]
 
 [project.scripts]
+beantrace-export = "beantrace.export:main"
+beantrace-intake = "beantrace.intake:main"
 beantrace-crop = "beantrace.segment:main"
 beantrace-baseline = "beantrace.baseline:main"
 beantrace-train = "beantrace.train:main"
@@ -37,3 +44,6 @@ line-length = 120
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.setuptools.package-data]
+beantrace = ["templates/*.html", "static/*.css", "static/*.js", "static/*.svg", "static/*.png", "static/*.webp", "static/*.woff2", "static/OFL-*.txt"]

@@ -1,0 +1,23 @@
+# Hosted intake, Drive and Colab
+
+The Flask entry point is `app.py`. The hosted app stores original photo chunks, crop evidence and completed reviews in private Vercel Blob storage. Lot and inspection IDs are stable. It accepts JPEG, PNG and WebP up to 16 MiB in 1 MiB requests. Anyone who uses the operator account can read all lots. Keep that account within the roastery. The local SQLite CLI remains available for offline collection. Existing local SQLite records require a separate migration if they are needed online.
+
+## Vercel
+
+Deploy the repository as a Flask project on Python 3.12 with a connected private Blob store and its `BLOB_READ_WRITE_TOKEN`. Set `BEANTRACE_PASSWORD` and a random `BEANTRACE_SESSION_KEY` as sensitive environment variables. Use the project’s stable production alias when printing QR labels. The production MVP supports manual labels and crop detection. A model checkpoint trained in Colab can be evaluated with the existing local intake CLI. Production promotion is a separate deployment decision.
+
+## Google Drive and training
+
+Open the supplied BeanTrace notebook in Colab, mount the Drive account that owns the BeanTrace folder, and run the setup and sync cells. The operator password prompt is hidden. Completed reviews become one ZIP per tray under `BeanTrace/inspections`. The ZIP includes the original photo, overview, reviewed labels and crops. Syncing again picks up new completed reviews. Drafts stay in intake. The source wheel placed next to the notebook allows a private-repository project to train without a GitHub credential in Colab.
+
+After collecting reviewed examples across at least three independent lots, run the dataset and training cells. Inspect the class counts in every split. The notebook saves the checkpoint and metrics under a new `BeanTrace/models` run directory. It excludes the reserved synthetic example lot `Demo · synthetic tray`. A notebook session uses a Colab runtime only while the owner runs it.
+
+## Enable background copies to Drive
+
+For copies between Colab sessions, use the supplied [Google Apps Script](../scripts/drive_mirror.gs). The trigger runs in the Drive owner's Google account.
+
+1. Open your project in [Apps Script](https://script.google.com/home), or create one for a new installation. In **Editor → Files → Code.gs**, replace the placeholder with the full supplied script and click **Save project**. The function menu lists `installMirror` and `mirrorReviews` after the editor saves the code. If the menu stays empty, check that you pasted into a script (`.gs`) file and resolve any syntax error shown on save.
+2. In **Project settings → Script properties**, set `INTAKE_URL` to the stable HTTPS app origin, `BEANTRACE_PASSWORD` to the roastery operator password, and `INSPECTIONS_FOLDER_ID` to the ID of the existing **inspections** folder inside BeanTrace.
+3. Select **installMirror** in the editor, run it once and approve the Google permissions. It copies outstanding reviews, then installs one ten-minute trigger. Check **Executions** for success. Rerunning installation reuses the trigger. Remove the trigger under **Triggers** to stop background copies.
+
+The scheduled and Colab paths use the same archive names. Trigger installation and permission approval are separate from authorization of the Vercel team.
