@@ -9,6 +9,7 @@ import re
 import secrets
 import uuid
 from collections import Counter
+from datetime import timedelta
 from functools import lru_cache
 from zipfile import ZIP_STORED, ZipFile
 
@@ -87,24 +88,64 @@ def create_cloud(store, password, secret, predictor=None):
         raise ValueError("Hosted intake requires an operator password and a session key")
     app = Flask(__name__)
     app.config.update(
-        SECRET_KEY=secret, MAX_CONTENT_LENGTH=4_000_000, SESSION_COOKIE_SECURE=True, SESSION_COOKIE_SAMESITE="Lax"
+        SECRET_KEY=secret,
+        MAX_CONTENT_LENGTH=4_000_000,
+        SESSION_COOKIE_SECURE=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+        SESSION_REFRESH_EACH_REQUEST=False,
     )
+    # Rotating the operator password also invalidates previously issued login cookies.
+    operator_session = hmac.new(secret.encode(), b"operator-session:" + password.encode(), hashlib.sha256).hexdigest()
+
+    def valid_login(username, candidate):
+        return hmac.compare_digest(candidate.encode(), password.encode()) and username == "roaster"
 
     @app.before_request
     def protect():
-        auth = request.authorization
-        if (
-            not auth
-            or auth.username != "roaster"
-            or not hmac.compare_digest((auth.password or "").encode(), password.encode())
-        ):
-            return Response("Roastery sign-in required.", 401, {"WWW-Authenticate": 'Basic realm="BeanTrace"'})
+        if request.endpoint == "static":
+            return None
+        if request.endpoint != "login" and session.get("operator") != operator_session:
+            auth = request.authorization
+            feed_request = request.endpoint in {"feed", "asset"}
+            # Browsers can replay cached Basic credentials after a user has signed out.
+            allow_basic = feed_request or not request.headers.get("Sec-Fetch-Mode")
+            if not (allow_basic and auth and auth.type == "basic" and valid_login(auth.username, auth.password or "")):
+                if feed_request:
+                    return Response("Sign-in required.", 401, {"WWW-Authenticate": 'Basic realm="BeanTrace"'})
+                if request.method != "GET":
+                    return Response("Sign in again before submitting.", 401)
+                if request.endpoint in {"lot", "review", "tray_image"}:
+                    session["return_to"] = url_for(request.endpoint, **request.view_args)
+                return redirect(url_for("login"))
         if "csrf" not in session:
             session["csrf"] = secrets.token_urlsafe(24)
         if request.method == "POST":
             token = request.headers.get("X-CSRF-Token") or request.form.get("csrf", "")
             if not hmac.compare_digest(session["csrf"].encode(), token.encode()):
                 abort(403, "Reload the page and try again.")
+        return None
+
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        if session.get("operator") == operator_session:
+            return redirect(url_for("home"))
+        if request.method == "GET":
+            return render_template("login.html")
+        username = request.form.get("username", "").strip()
+        if not valid_login(username, request.form.get("password", "")):
+            return render_template("login.html", username=username, error="Check your username and password."), 401
+        destination = session.get("return_to", url_for("home"))
+        session.clear()
+        session.permanent = True
+        session["operator"] = operator_session
+        session["csrf"] = secrets.token_urlsafe(24)
+        return redirect(destination, 303)
+
+    @app.post("/logout")
+    def logout():
+        session.clear()
+        return redirect(url_for("login"), 303)
 
     @app.after_request
     def private(response):

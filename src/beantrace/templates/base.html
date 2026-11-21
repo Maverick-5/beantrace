@@ -12,7 +12,11 @@
   <header>
     <div class="wrap mast">
       <a class="brand" href="{{ url_for('home') }}"><img src="{{ url_for('static', filename='coffee-patrol-mark.png') }}" alt="">BeanTrace</a>
-      <span>Roastery intake</span>
+      <div class="mast-actions"><span>Roastery intake</span>
+        {% if session.get('operator') %}<form method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="sign-out">Sign out</button>
+        </form>{% endif %}
+      </div>
     </div>
     {% block masthead %}{% endblock %}
   </header>

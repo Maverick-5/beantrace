@@ -45,3 +45,29 @@ def test_private_hosted_upload_review_and_feed():
     assert client.get(dest, auth=auth).status_code == 200
     with ZipFile(io.BytesIO(client.get(f"/feed/{rid}/archive-0", auth=auth).data)) as z:
         assert "manifest.json" in z.namelist()
+
+
+def test_operator_login_returns_to_lot_and_logout_protects_it():
+    lot = "a" * 32
+    app = create_cloud(MemoryStore({f"lots/{lot}": b"Test lot"}), "test", "session-key")
+    client = app.test_client()
+    response = client.get(f"/lots/{lot}")
+    assert response.location == "/login" and "WWW-Authenticate" not in response.headers
+    cached = client.get("/", auth=("roaster", "test"), headers={"Sec-Fetch-Mode": "navigate"})
+    assert cached.location == "/login"
+    form = client.get("/login")
+    csrf = re.search('name="csrf" value="([^"]+)', form.text)[1]
+    assert client.get("/static/login.css").status_code == 200
+    assert client.post("/login", data={"username": "roaster", "password": "test"}).status_code == 403
+    credentials = {"username": "roaster", "password": "wrong", "csrf": csrf}
+    failure = client.post("/login", data=credentials)
+    assert failure.status_code == 401 and "WWW-Authenticate" not in failure.headers
+    credentials["password"] = "test"
+    assert client.post("/login", data=credentials).location == f"/lots/{lot}"
+    record = client.get(f"/lots/{lot}")
+    assert record.status_code == 200 and "Sign out" in record.text
+    current = re.search('name="csrf" value="([^"]+)', record.text)[1]
+    assert current != csrf
+    assert client.post("/logout", data={"csrf": csrf}).status_code == 403
+    assert client.post("/logout", data={"csrf": current}).location == "/login"
+    assert client.get(f"/lots/{lot}").location == "/login"

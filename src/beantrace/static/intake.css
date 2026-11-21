@@ -86,3 +86,7 @@ figcaption { padding:8px 0; font-size:.9rem }
   .row span { flex-shrink:0 }
   .grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
 }
+
+.mast-actions { display:flex; align-items:center; gap:clamp(10px,2vw,24px) }
+.sign-out { color:var(--cream); border:1px solid #9bb5a2; padding:6px 14px; background:transparent; font-size:.9rem }
+@media(max-width:480px) { .mast-actions:has(form) span { display:none } }
