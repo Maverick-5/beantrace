@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+# Photos, crops and model outputs stay out of git (size and partner data).
+data/*
+!data/README.md
+runs/
+*.pt
+*.onnx
+*.tflite
+.ipynb_checkpoints/
