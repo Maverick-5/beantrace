@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Users{% endblock %}
+{% block body %}
+<a class="back" href="{{ url_for('home') }}">Lot register</a>
+<h1>Users</h1>
+<p>Approve sign-ups and set what each person can do. <b>Viewers</b> read lots and inspections. <b>Inspectors</b> also upload trays and save reviews, including corrections to model picks. <b>Admins</b> also manage users. Every decision is kept with who made it and when.</p>
+{% if reset %}<section class="panel reset-note" role="status">
+  <h2>Temporary password for {{ reset[0].name }}</h2>
+  <p>Give <b>{{ reset[0].username }}</b> this password in person or by phone. It is shown only once. They must choose a new password when they sign in, and any device still signed in to that account is signed out.</p>
+  <p class="temporary"><code>{{ reset[1] }}</code></p>
+</section>{% endif %}
+{% set pending = users|selectattr('status', 'equalto', 'pending')|list %}
+<h2>Waiting for approval <span class="total">{{ pending|length }}</span></h2>
+{% if not pending %}<p class="empty">No requests are waiting.</p>{% endif %}
+{% for u in users %}
+{% if loop.index0 == pending|length and pending|length != users|length %}<h2>All accounts</h2>{% endif %}
+<form class="user-row panel" method="post" action="{{ url_for('admin_decide', uid=u.uid) }}">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <div class="user-who"><strong>{{ u.name }}</strong><span>{{ u.username }} · requested {{ u.requested }} · {{ u.created[:10] }}</span>
+    <span class="status status-{{ u.status }}">{{ u.status }}{% if u.must_change %} · password reset pending{% endif %}{% if u.role %} · {{ u.role }}{% endif %}{% if u.decided_by %} · by {{ u.decided_by }} {{ u.decided_at[:10] }}{% endif %}</span></div>
+  {% if current.uid == u.uid %}<p class="user-self">Your own account. Another admin can change it.</p>
+  {% else %}<div class="user-actions">
+    <label for="role-{{ u.uid }}">Role</label>
+    <select id="role-{{ u.uid }}" name="role">{% for role in roles %}<option value="{{ role }}" {{ 'selected' if role == (u.role or u.requested) }}>{{ role }}</option>{% endfor %}</select>
+    <button name="action" value="approve">{{ 'Approve' if u.status != 'approved' else 'Save role' }}</button>
+    {% if u.status == 'pending' %}<button class="secondary" name="action" value="reject">Reject</button>
+    {% elif u.status == 'approved' %}<button class="secondary" name="action" value="disable">Disable</button>
+    <button class="secondary" name="action" value="reset">Reset password</button>{% endif %}
+  </div>{% endif %}
+</form>
+{% endfor %}
+{% endblock %}

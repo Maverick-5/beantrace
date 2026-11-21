@@ -4,7 +4,7 @@ Phone-assisted green-bean defect inspection and QR-linked lot records for a sing
 
 ## Hosted intake
 
-[Hosting, Google Drive and Colab setup](docs/hosting.md) · [Training notebook](notebooks/BeanTrace.ipynb).
+[Model roadmap](docs/model-roadmap.md) · [Dataset directory](docs/datasets.md) · [Hosting, Google Drive and Colab setup](docs/hosting.md) · [Training notebook](notebooks/BeanTrace.ipynb) · [Public-dataset notebook](notebooks/BeanTrace-public-datasets.ipynb).
 
 ## Run the intake app
 
@@ -21,9 +21,27 @@ Open **http://127.0.0.1:8765**. Enter a delivery lot ID, take or select a tray p
 
 Intake starts in manual labelling mode. For suggestions, install `pip install -e ".[train]"` and start with `beantrace-intake --checkpoint runs/cnn/label_mobilenetv3_large_100/best.pt`. Use a trusted, locally trained defect checkpoint. The model version travels with each inspection.
 
+To show advisory grades from a USK-Coffee model next to each crop, add `--grade-checkpoint BeanTrace/models/grade-…/grade_mobilenetv3_large_100/best.pt` (copied from Drive). The review page then shows the grade call and confidence for every crop, a tray tally, and a red border on crops called `defect`. Grades never pre-select a label. The reviewer still picks one of the defect labels, so the reviewed labels stay independent of the grade model. Grade calls and the grade model version are stored with the inspection and exported as `grade`, `grade_p` and `grade_model` columns for comparison with the reviewed labels. Databases created before this change are upgraded in place when intake starts.
+
+### Accounts and roles
+
+With `BEANTRACE_PASSWORD` set, people request an account at **/signup** and an admin approves it at **/admin/users**.
+
+| Role | Can |
+| --- | --- |
+| viewer | Read the lot register, lots, tray photos and saved inspections |
+| inspector | Also create lots, upload trays and save reviews, including corrections to model suggestions |
+| admin | Also approve or reject sign-ups, change roles and disable accounts |
+
+The operator login (`roaster` with `BEANTRACE_PASSWORD`) is the built-in admin that approves the first accounts. The Drive sync and Apps Script keep using it. Role changes and disabling take effect on the person's next request. Every sign-up and decision is stored append-only with who made it and when. Saved inspections record the reviewer, and the review page marks labels that differ from the model's suggestion as corrected. People change their password by selecting their name in the header. An admin can **Reset password** on the Users page: it shows a one-time temporary password, signs out that account's devices and makes the person choose a new password at their next sign-in. Changing a password signs out the account's other devices. The operator password changes only in the deployment settings.
+
+Five wrong passwords for one username, or 30 from one address, block further attempts for 15 minutes. A correct sign-in clears the username's count. One address can send five sign-up requests per 15 minutes.
+
+Set `BEANTRACE_SESSION_KEY` locally to keep phone sign-ins across restarts. Without `BEANTRACE_PASSWORD`, the local app on `127.0.0.1` stays in single-operator mode with no sign-in.
+
 ### Use a phone
 
-On a private pilot network, set `BEANTRACE_PASSWORD` and run `beantrace-intake --host 0.0.0.0`. Open the computer’s **LAN address** on the phone (for example, `http://192.168.1.20:8765`), sign in as `roaster`, and generate the QR there. Keep the hostname and port stable for printed labels. Plain HTTP is suitable for a trusted-network demo with synthetic photos. Use an HTTPS endpoint or a private encrypted tunnel before collecting partner material. The pilot has a single shared operator account.
+On a private pilot network, set `BEANTRACE_PASSWORD` and run `beantrace-intake --host 0.0.0.0`. Open the computer’s **LAN address** on the phone (for example, `http://192.168.1.20:8765`), sign in, and generate the QR there. Keep the hostname and port stable for printed labels. Plain HTTP is suitable for a trusted-network demo with synthetic photos. Use an HTTPS endpoint or a private encrypted tunnel before collecting partner material.
 
 The SQLite file at `data/intake.sqlite3` holds the evidence. Keep it private and include it in the roastery’s backups. To export completed reviews into a **new** directory:
 
@@ -43,10 +61,12 @@ The export supplies reviewed crops with lot IDs and a tray-level CSV for missed 
 | `src/beantrace/features.py` | Colour and shape features for the baseline |
 | `src/beantrace/baseline.py` | Random-forest baseline (`beantrace-baseline`) |
 | `src/beantrace/train.py` | Fine-tunes a pretrained CNN via `timm` (`beantrace-train`) |
+| `src/beantrace/public.py` | Trains roast-level and bean-grade models on public datasets (`beantrace-public`) |
 | `src/beantrace/metrics.py` | Accuracy, macro F1, Cohen's kappa, confusion matrix |
 | `src/beantrace/grade.py` | Summarises the actual reviewed labels for one tray |
 | `src/beantrace/classes.py` | Label set and SCA defect weights |
 | `scripts/make_synthetic.py` | Fake bean photos for testing the pipeline only |
+| `scripts/make_public_notebook.py` | Regenerates the public-dataset Colab notebook |
 | `configs/default.yaml` | Training defaults |
 
 ## Training and test setup
@@ -91,6 +111,48 @@ from google.colab import drive; drive.mount('/content/drive')
 ```
 
 A private repo needs a GitHub token to clone on Colab.
+
+### Good/defect bean check (green and roasted)
+
+Both apps run one bean model on every crop. It says whether the bean is **green or roasted**, calls it **good**, **defect** or **unsure** with its confidence and, for roasted beans, names the defect (quaker, fragment, under-roasted, burnt, insect or mould). The review page shows a tray tally and the bean stage. A call of 80 % or more pre-selects the matching label: normal, quaker, burnt, under-roasted or broken. The inspector chooses the type for other defects and checks the unsure ones. Labels that differ from the model's call are marked corrected after saving. The model is `models/bean.onnx` and runs through OpenCV, so the hosted app needs no PyTorch. Pass `--no-grade-model` to the local app to hide it.
+
+It is a MobileNetV3 trained on 1,211 green-bean photos (a Kaggle subset of USK-Coffee) and 2,786 roasted-bean photos (Roasted Coffee Defect Dataset). Each bean is cropped onto white as intake crops it, with and without its shadow.
+
+| Check | Green | Roasted |
+| --- | --- | --- |
+| Held-out test accuracy, 10 classes | 600 beans: 96.0 % (macro F1 0.93) | |
+| Synthetic trays: beans picked one-to-one | 182 / 182 | 417 / 417 |
+| Green vs roasted correct | 182 / 182 | 417 / 417 |
+| Defects caught | 44 / 45 | 218 / 221 |
+| Good beans flagged as defect | 2 / 137 | 5 / 196 |
+
+These are public-dataset numbers for beans spread apart. Burnt and insect/mould beans have only about 50 training photos each and are the least reliable. Partner-labelled deliveries are still needed to measure the model on the roastery's own beans and phone. The green part of the training data is non-commercial (USK-Coffee).
+
+When more than a quarter of the bean area is in touching clumps, the review page warns that crops and calls are unreliable. The cropper splits a blob only when it is pinched or clearly larger than a typical bean, so long single beans are not cut in two.
+
+Retrain with `beantrace-public train --dataset bean --data <green dataset> --roasted-data <roasted dataset>` (or the Colab notebook), then `beantrace-public export --checkpoint <run>/best.pt --out models/bean` and deploy.
+
+### Deleting lots and inspections
+
+Admins see **Delete this lot…** at the bottom of a lot page and **Delete this inspection…** at the bottom of an inspection. A confirmation page explains what goes. Deleting removes the photos, crops, labels and notes for good, keeps a record of what was deleted and by whom, and leaves copies already synced to Google Drive alone.
+
+### Public datasets
+
+Two public single-bean datasets can train separate models before partner photos exist. Neither one uses the BeanTrace defect classes, so the intake app refuses their checkpoints.
+
+| Dataset | Target | Classes | Licence |
+| --- | --- | --- | --- |
+| [Kaggle Coffee Bean Dataset Resized (224 × 224)](https://www.kaggle.com/datasets/gpiosenka/coffee-bean-dataset-resized-224-x-224) | `roast` | green, light, medium, dark | CC BY-SA 4.0 |
+| [USK-Coffee](https://coffee.comvislab-usk.org/) | `grade` | premium, peaberry, longberry, defect | CC BY-NC-SA 4.0 |
+
+Run [the public-dataset notebook](notebooks/BeanTrace-public-datasets.ipynb) on Colab. It caches the dataset zip under `BeanTrace/datasets` and writes each run under `BeanTrace/models` in Drive. Locally, on an extracted copy:
+
+```bash
+beantrace-public train --dataset roast --data path/to/coffee-bean-dataset
+beantrace-public predict --checkpoint runs/public/roast_mobilenetv3_large_100/best.pt bean.png
+```
+
+The loader accepts `train/`, `val/` (or `valid/`) and `test/` folders with one subfolder per class at any depth. When a dataset has no validation folder, it holds out a stratified 15 % of training images. These datasets have no lot IDs, so their test scores do not measure new deliveries. In the roast set, each roast degree also comes from a different origin, so a model can partly learn the origin. The USK-Coffee licence rules out commercial use of models trained on it unless the authors agree otherwise.
 
 ## Photo rig
 

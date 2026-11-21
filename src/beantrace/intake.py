@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hmac
 import io
 import json
 import os
@@ -17,12 +16,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 import qrcode
-from flask import Flask, Response, abort, g, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, g, redirect, render_template, request, url_for
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from . import accounts
 from .classes import CLASS_NAMES
-from .grade import grade_sample
-from .segment import find_beans
+from .grade import grade_sample, model_summary, review_crops
+from .segment import find_beans, touching_fraction
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS lots (
@@ -39,7 +39,16 @@ CREATE TABLE IF NOT EXISTS crops (
     PRIMARY KEY(inspection, idx)
 );
 CREATE INDEX IF NOT EXISTS inspections_lot ON inspections(lot, created);
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value BLOB NOT NULL);
 """
+# Columns added after the first pilot databases were created.
+MIGRATIONS = (
+    ("inspections", "grade_model", "TEXT"),
+    ("crops", "grade", "TEXT"),
+    ("crops", "grade_p", "REAL"),
+    ("inspections", "reviewer", "TEXT"),
+    ("inspections", "touching", "REAL"),
+)
 CHOICES = (*CLASS_NAMES, "uncertain", "not_a_bean")
 
 
@@ -66,10 +75,45 @@ def read_tray(file):
         abort(400, "This photo could not be read. Try a smaller JPEG or PNG.")
 
 
-def create_app(database, predictor=None, password=None):
+def migrate(conn):
+    conn.executescript(SCHEMA)
+    for table, column, kind in MIGRATIONS:
+        if column not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+    conn.commit()
+
+
+class SqliteKV:
+    """Append-only key store in the intake database, used for user accounts."""
+
+    def __init__(self, database):
+        self.database = database
+
+    def _connect(self):
+        return closing(sqlite3.connect(self.database, timeout=15))
+
+    def read(self, key):
+        with self._connect() as conn:
+            row = conn.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def put_once(self, key, value):
+        with self._connect() as conn, conn:
+            conn.execute("INSERT INTO kv VALUES (?,?) ON CONFLICT(key) DO NOTHING", (key, value))
+
+    def keys(self, prefix):
+        with self._connect() as conn:
+            rows = conn.execute("SELECT key FROM kv WHERE substr(key, 1, ?) = ?", (len(prefix), prefix)).fetchall()
+        return [r[0] for r in rows]
+
+
+def create_app(database, predictor=None, password=None, grader=None):
+    """Intake app. predictor suggests defect labels; grader adds advisory grades and never sets a label."""
     app = Flask(__name__)
+    # A stable key keeps phone sessions across restarts; otherwise users sign in again.
+    secret = os.environ.get("BEANTRACE_SESSION_KEY") or secrets.token_hex(32)
     app.config.update(
-        SECRET_KEY=secrets.token_bytes(32),
+        SECRET_KEY=secret,
         MAX_CONTENT_LENGTH=16 * 1024 * 1024,
         SESSION_COOKIE_SAMESITE="Lax",
         MAX_FORM_PARTS=1000,
@@ -77,7 +121,7 @@ def create_app(database, predictor=None, password=None):
     database = Path(database)
     database.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(database)) as conn:
-        conn.executescript(SCHEMA)
+        migrate(conn)
 
     def db():
         if "db" not in g:
@@ -91,22 +135,10 @@ def create_app(database, predictor=None, password=None):
         if "db" in g:
             g.db.close()
 
-    @app.before_request
-    def check_form():
-        if password:
-            auth = request.authorization
-            if (
-                not auth
-                or auth.username != "roaster"
-                or not hmac.compare_digest((auth.password or "").encode(), password.encode())
-            ):
-                return Response("Roastery sign-in required.", 401, {"WWW-Authenticate": 'Basic realm="BeanTrace"'})
-        if "csrf" not in session:
-            session["csrf"] = secrets.token_urlsafe(32)
-        if request.method == "POST" and not hmac.compare_digest(
-            session["csrf"].encode(), request.form.get("csrf", "").encode()
-        ):
-            abort(403, "Reload the page and submit the form again.")
+    if password:
+        accounts.install(app, SqliteKV(database), password, secret)
+    else:
+        accounts.install_open(app)
 
     @app.errorhandler(400)
     @app.errorhandler(403)
@@ -182,9 +214,10 @@ def create_app(database, predictor=None, password=None):
         image = read_tray(io.BytesIO(original))
         beans = find_beans(image)
         suggestions = predictor(beans) if predictor else [None] * len(beans)
+        grades = grader(beans) if grader else [(None, None)] * len(beans)
         rows = []
         overview = image.copy()
-        for bean, suggestion in zip(beans, suggestions, strict=True):
+        for bean, suggestion, (grade, grade_p) in zip(beans, suggestions, grades, strict=True):
             x, y, w, h = bean.bbox
             cv2.rectangle(overview, (x, y), (x + w - 1, y + h - 1), (42, 118, 32), 2)
             cv2.putText(
@@ -193,15 +226,27 @@ def create_app(database, predictor=None, password=None):
             cv2.putText(
                 overview, str(bean.index + 1), (x, max(y + 13, 16)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1
             )
-            rows.append((record_id, bean.index, jpeg(bean.image), json.dumps(bean.bbox), suggestion))
+            rows.append((record_id, bean.index, jpeg(bean.image), json.dumps(bean.bbox), suggestion, grade, grade_p))
         with db():
             cursor = db().execute(
-                "INSERT INTO inspections (id,lot,created,photo,overview,model) VALUES (?,?,?,?,?,?) "
+                "INSERT INTO inspections (id,lot,created,photo,overview,model,grade_model,touching) "
+                "VALUES (?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(id) DO NOTHING",
-                (record_id, lot_id, now(), original, jpeg(overview), predictor.version if predictor else None),
+                (
+                    record_id,
+                    lot_id,
+                    now(),
+                    original,
+                    jpeg(overview),
+                    predictor.version if predictor else None,
+                    grader.version if grader else None,
+                    touching_fraction(image),
+                ),
             )
             if cursor.rowcount:
-                db().executemany("INSERT INTO crops (inspection,idx,image,box,suggested) VALUES (?,?,?,?,?)", rows)
+                db().executemany(
+                    "INSERT INTO crops (inspection,idx,image,box,suggested,grade,grade_p) VALUES (?,?,?,?,?,?,?)", rows
+                )
             elif one("SELECT lot FROM inspections WHERE id=?", (record_id,))["lot"] != lot_id:
                 abort(400)
         return redirect(dest, code=303)
@@ -209,13 +254,17 @@ def create_app(database, predictor=None, password=None):
     @app.route("/inspections/<record_id>", methods=["GET", "POST"])
     def review(record_id):
         record = one(
-            "SELECT i.id,i.lot,i.created,i.saved,i.missed,i.note,i.model,l.name FROM inspections i "
+            "SELECT i.id,i.lot,i.created,i.saved,i.missed,i.note,i.model,i.grade_model,i.reviewer AS by,"
+            "i.touching,l.name FROM inspections i "
             "JOIN lots l ON l.id=i.lot WHERE i.id=?",
             (record_id,),
         )
         crops = (
             db()
-            .execute("SELECT idx, suggested, reviewed FROM crops WHERE inspection=? ORDER BY idx", (record_id,))
+            .execute(
+                "SELECT idx, suggested, reviewed, grade, grade_p FROM crops WHERE inspection=? ORDER BY idx",
+                (record_id,),
+            )
             .fetchall()
         )
         if request.method == "POST" and not record["saved"]:
@@ -231,8 +280,8 @@ def create_app(database, predictor=None, password=None):
                 abort(400, "Review each crop, enter a valid missed count and limit notes to 2,000 characters.")
             with db():
                 locked = db().execute(
-                    "UPDATE inspections SET saved=?, missed=?, note=? WHERE id=? AND saved IS NULL",
-                    (now(), missed, note, record_id),
+                    "UPDATE inspections SET saved=?, missed=?, note=?, reviewer=? WHERE id=? AND saved IS NULL",
+                    (now(), missed, note, g.user.username, record_id),
                 )
                 if locked.rowcount:
                     db().executemany(
@@ -242,15 +291,51 @@ def create_app(database, predictor=None, password=None):
         if request.method == "POST":
             return redirect(url_for("review", record_id=record_id), code=303)
         labels = [c["reviewed"] for c in crops]
+        crops = review_crops(crops)
         return render_template(
             "review.html",
             r=record,
             crops=crops,
             choices=CHOICES,
             counts=grade_sample(x for x in labels if x in CLASS_NAMES),
+            grades=model_summary(crops),
             uncertain=labels.count("uncertain"),
             rejected=labels.count("not_a_bean"),
         )
+
+    def record_deletion(kind, lot_id, name, records):
+        event = {"kind": kind, "lot": lot_id, "name": name, "records": records, "by": g.user.username, "at": now()}
+        SqliteKV(database).put_once(f"deletions/{accounts.stamp()}", json.dumps(event).encode())
+
+    @app.route("/lots/<lot_id>/delete", methods=["GET", "POST"])
+    def delete_lot(lot_id):
+        info = one("SELECT * FROM lots WHERE id=?", (lot_id,))
+        records = [r["id"] for r in db().execute("SELECT id FROM inspections WHERE lot=? ORDER BY rowid", (lot_id,))]
+        if request.method == "GET":
+            back = url_for("lot", lot_id=lot_id)
+            return render_template("delete.html", kind="lot", name=info["name"], count=len(records), back=back)
+        record_deletion("lot", lot_id, info["name"], records)
+        with db():
+            db().execute("DELETE FROM crops WHERE inspection IN (SELECT id FROM inspections WHERE lot=?)", (lot_id,))
+            db().execute("DELETE FROM inspections WHERE lot=?", (lot_id,))
+            db().execute("DELETE FROM lots WHERE id=?", (lot_id,))
+        return redirect(url_for("home", notice="deleted"), 303)
+
+    @app.route("/inspections/<record_id>/delete", methods=["GET", "POST"])
+    def delete_inspection(record_id):
+        row = one(
+            "SELECT i.id,i.lot,i.created,l.name FROM inspections i JOIN lots l ON l.id=i.lot WHERE i.id=?", (record_id,)
+        )
+        if request.method == "GET":
+            back = url_for("review", record_id=record_id)
+            return render_template(
+                "delete.html", kind="inspection", name=row["name"], created=row["created"], back=back
+            )
+        record_deletion("inspection", row["lot"], row["name"], [record_id])
+        with db():
+            db().execute("DELETE FROM crops WHERE inspection=?", (record_id,))
+            db().execute("DELETE FROM inspections WHERE id=?", (record_id,))
+        return redirect(url_for("lot", lot_id=row["lot"], notice="deleted"), 303)
 
     @app.get("/inspections/<record_id>/image/<kind>")
     def tray_image(record_id, kind):
@@ -278,6 +363,12 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--checkpoint", type=Path, help="A trusted defect best.pt from beantrace-train")
+    parser.add_argument(
+        "--grade-checkpoint",
+        type=Path,
+        help="A trusted bean model: best.pt from beantrace-public, or an exported .onnx (default: models/bean.onnx)",
+    )
+    parser.add_argument("--no-grade-model", action="store_true", help="Do not show good/defect model calls")
     args = parser.parse_args()
     password = os.environ.get("BEANTRACE_PASSWORD")
     if args.host not in {"localhost", "127.0.0.1", "::1"} and not password:
@@ -287,8 +378,16 @@ def main():
         from .predict import DefectModel
 
         predictor = DefectModel(args.checkpoint)
+    grader = None
+    from .cloud import bundled_bean_model
+
+    grade_path = args.grade_checkpoint or bundled_bean_model()
+    if grade_path and not args.no_grade_model:
+        from .predict import GradeModel, OnnxGradeModel
+
+        grader = OnnxGradeModel(grade_path) if grade_path.suffix == ".onnx" else GradeModel(grade_path)
     serve(
-        create_app(args.database, predictor, password),
+        create_app(args.database, predictor, password, grader),
         host=args.host,
         port=args.port,
         max_request_body_size=16 * 1024 * 1024,

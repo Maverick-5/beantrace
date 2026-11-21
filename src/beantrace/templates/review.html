@@ -2,35 +2,51 @@
 {% block title %}Inspection · {{ r.name }}{% endblock %}
 {% block body %}
 <a class="back" href="{{ url_for('lot', lot_id=r.lot) }}">Lot {{ r.name }}</a>
-<h1>{{ 'Saved inspection' if r.saved else 'Review the tray' }}</h1>
-<p>{{ r.created[:10] }} · {{ r.created[11:19] }} UTC{% if r.model %} · Model {{ r.model }}{% else %} · Manual labelling{% endif %}</p>
+{% set editable = can_inspect and not r.saved %}
+<h1>{{ 'Saved inspection' if r.saved else ('Review the tray' if editable else 'Awaiting review') }}</h1>
+<p>{{ r.created[:10] }} · {{ r.created[11:19] }} UTC{% if r.model %} · Model {{ r.model }}{% else %} · Manual labelling{% endif %}{% if r.grade_model %} · Bean model {{ r.grade_model }}{% endif %}</p>
 {% if r.saved %}
 <section class="panel summary">
   <h2>{{ counts.defect_beans }} of {{ counts.beans_seen }} classified bean{{ '' if counts.beans_seen == 1 else 's' }} flagged</h2>
   <p>{{ uncertain }} uncertain · {{ rejected }} rejected crop{{ '' if rejected == 1 else 's' }} · {{ r.missed }} missed bean{{ '' if r.missed == 1 else 's' }}</p>
   {% for label, n in counts.counts|dictsort %}<span class="count">{{ label.replace('_', ' ') }} <b>{{ n }}</b></span>{% endfor %}
+  {% if r.by %}<p>Reviewed by {{ r.by }}</p>{% endif %}
   {% if r.note %}<h3>Roaster’s assessment</h3><p class="note">{{ r.note }}</p>{% endif %}
 </section>
 {% endif %}
+{% if r.touching and r.touching >= 0.25 %}<section class="panel touching" role="note">
+  <h2>Many beans are touching</h2>
+  <p>About {{ '%.0f'|format(r.touching * 100) }}% of the beans in this photo lie against or on top of each other, so some crops show part of a bean or two beans, and some beans are missed. The model’s calls on those crops are unreliable. For a dependable check, spread the beans in one layer with a gap around each and photograph the tray again.</p>
+</section>{% endif %}
+{% if grades %}
+<section class="panel grades">
+  <h2>Model check ({{ 'mixed green and roasted' if grades.mixed else grades.stage }} beans): {{ grades.defect }} of {{ grades.total }} look{{ 's' if grades.total == 1 }} defective</h2>
+  <span class="count">good <b>{{ grades.good }}</b></span><span class="count">defect <b>{{ grades.defect }}</b></span><span class="count">unsure <b>{{ grades.unsure }}</b></span>
+  <p>Trained on public photos of single green arabica and roasted beans. It is most reliable when beans lie apart on a plain, light surface. {% if editable %}Confident calls pre-select a label (normal, quaker, burnt, under-roasted or broken). Choose the type for other defects and check the unsure ones.{% endif %}</p>
+</section>
+{% endif %}
 <figure><img class="tray" src="{{ url_for('tray_image', record_id=r.id, kind='overview') }}" alt="Tray photo with numbered detections"><figcaption>{{ crops|length }} detected crop{{ '' if crops|length == 1 else 's' }} · <a href="{{ url_for('tray_image', record_id=r.id, kind='original') }}">Open original photo</a></figcaption></figure>
-{% if not r.saved and not crops %}<p class="empty">No crops found. For a clearer count, spread the beans in one layer on a plain, light surface and photograph the tray again.</p>{% endif %}
+{% if not r.saved and not can_inspect %}<p class="panel read-only">You have view access. An inspector checks each crop and corrects the model’s picks before this inspection is saved.</p>{% endif %}
+{% if editable and not crops %}<p class="empty">No crops found. For a clearer count, spread the beans in one layer on a plain, light surface and photograph the tray again.</p>{% endif %}
 <form method="post">
   <input type="hidden" name="csrf" value="{{ session.csrf }}">
-  {% if crops %}<h2>{{ 'Reviewed beans' if r.saved else 'Check each crop' }}</h2>{% endif %}
-  {% if crops and not r.saved %}<p>If a crop shows only part of a bean or several overlapping beans, choose “uncertain”.</p>{% endif %}
+  {% if crops %}<h2>{{ 'Reviewed beans' if r.saved else ('Check each crop' if editable else 'Detected crops') }}</h2>{% endif %}
+  {% if crops and editable %}<p>If a crop shows only part of a bean or several overlapping beans, choose “uncertain”.</p>{% endif %}
   <div class="grid">{% for c in crops %}
-    <div class="crop"><img loading="lazy" src="{{ url_for('tray_image', record_id=r.id, kind=c.idx) }}" alt="Crop {{ c.idx+1 }}">
+    <div class="crop{{ ' grade-' ~ c.call.verdict if c.call }}"><img loading="lazy" src="{{ url_for('tray_image', record_id=r.id, kind=c.idx) }}" alt="Crop {{ c.idx+1 }}">
       <label for="bean_{{ c.idx }}">Crop {{ c.idx+1 }}</label>
       {% if c.suggested %}<small>Suggested {{ c.suggested.replace('_',' ') }}</small>{% endif %}
-      {% if r.saved %}<strong>{{ c.reviewed.replace('_',' ') }}</strong>
-      {% else %}<select required id="bean_{{ c.idx }}" name="bean_{{ c.idx }}"><option value="">Choose label</option>
-        {% for x in choices %}<option value="{{ x }}" {{ 'selected' if x == c.suggested }}>{{ x.replace('_',' ') }}</option>{% endfor %}</select>{% endif %}
+      {% if c.call %}<small class="grade">Model: <b>{{ c.call.verdict }}</b> · {{ c.call.stage }}{% if c.call.kind != 'defect' %} · {{ c.call.kind }}{% endif %} · {{ '%.0f'|format(c.call.p * 100) }}%</small>{% endif %}
+      {% if r.saved %}<strong>{{ c.reviewed.replace('_',' ') }}{% if c.corrected %} <span class="corrected">(corrected)</span>{% endif %}</strong>
+      {% elif editable %}<select required id="bean_{{ c.idx }}" name="bean_{{ c.idx }}"><option value="">Choose label</option>
+        {% for x in choices %}<option value="{{ x }}" {{ 'selected' if x == (c.suggested or (c.call.label if c.call)) }}>{{ x.replace('_',' ') }}</option>{% endfor %}</select>{% endif %}
     </div>{% endfor %}</div>
-  {% if not r.saved %}<div class="panel">
+  {% if editable %}<div class="panel">
     <label for="missed">How many beans did the cropper miss?</label><p>Count beans without a matching box, including extra beans inside a shared box.</p>
     <input type="number" id="missed" name="missed" min="0" max="100000" required inputmode="numeric">
     <label for="note">Roaster’s assessment <span>(optional)</span></label>
     <textarea id="note" name="note" maxlength="2000" rows="3"></textarea>
     <button>Save inspection</button></div>{% endif %}
 </form>
+{% if can_delete %}<p class="admin-actions"><a class="danger-link" href="{{ url_for('delete_inspection', record_id=r.id) }}">Delete this inspection…</a></p>{% endif %}
 {% endblock %}

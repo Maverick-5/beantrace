@@ -4,7 +4,7 @@
 <a class="back" href="{{ url_for('home') }}">Lot register</a>
 <div class="lot-head"><div><h1>{{ lot.name }}</h1><p>Scan the QR to reopen this lot.</p></div>
 <a class="qr" href="{{ url_for('qr', lot_id=lot.id) }}"><img src="{{ url_for('qr', lot_id=lot.id) }}" alt="QR label for {{ lot.name }}"></a></div>
-<form class="panel" method="post" enctype="multipart/form-data" action="{{ url_for('upload', lot_id=lot.id) }}">
+{% if can_inspect %}<form class="panel" method="post" enctype="multipart/form-data" action="{{ url_for('upload', lot_id=lot.id) }}">
   <input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="upload_id" value="{{ upload_id }}">
   <h2>Inspect a tray</h2>
   <p>Spread the beans apart on a plain, light background. Keep the whole tray in view.</p>
@@ -13,8 +13,10 @@
   <button class="camera" type="button" onclick="document.getElementById('camera-photo').click()">Use camera</button>
   <button>Find beans</button>
 {% if cloud %}<p id="transfer-status" role="status"></p><script src="{{ url_for('static', filename='upload.js') }}" defer></script>{% endif %}
-</form>
+</form>{% else %}<p class="panel read-only">You have view access. An inspector uploads and reviews trays for this lot.</p>{% endif %}
+{% if request.args.get('notice') == 'deleted' %}<p class="panel saved-note" role="status">Inspection deleted.</p>{% endif %}
 <h2>Inspection history</h2>
 {% for r in records %}<a class="row" href="{{ url_for('review', record_id=r.id) }}"><strong>{{ r.created[:10] }} · {{ r.created[11:19] }} UTC</strong><span>{{ 'Saved' if r.saved else 'Awaiting review' }}</span></a>
 {% else %}<p class="empty">The first tray photo will start this lot’s history.</p>{% endfor %}
+{% if can_delete %}<p class="admin-actions"><a class="danger-link" href="{{ url_for('delete_lot', lot_id=lot.id) }}">Delete this lot…</a></p>{% endif %}
 {% endblock %}

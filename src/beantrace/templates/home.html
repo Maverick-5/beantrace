@@ -3,12 +3,14 @@
 <div class="hero"><div class="wrap"><h1>Lot register</h1><p>Inspect a delivery or return to its tray photos and reviews.</p></div></div>
 {% endblock %}
 {% block body %}
-<form class="panel intake-entry" method="post" action="{{ url_for('new_lot') }}">
+{% if request.args.get('notice') == 'deleted' %}<p class="panel saved-note" role="status">Lot deleted.</p>{% endif %}
+{% if request.args.get('notice') == 'password' %}<p class="panel saved-note" role="status">Password changed. Other devices signed in with the old password are signed out.</p>{% endif %}
+{% if can_inspect %}<form class="panel intake-entry" method="post" action="{{ url_for('new_lot') }}">
   <input type="hidden" name="csrf" value="{{ session.csrf }}">
   <label for="name">Delivery lot ID</label>
   <div class="inline"><input required maxlength="100" id="name" name="name" placeholder="e.g. Kandy-2026-017"><button>Open or create lot</button></div>
-</form>
+</form>{% endif %}
 <h2>Recorded lots <span class="total">{{ lots|length }}</span></h2>
 {% for lot in lots %}<a class="row" href="{{ url_for('lot', lot_id=lot.id) }}"><strong>{{ lot.name }}</strong><span>{{ lot.n }} inspection{{ '' if lot.n == 1 else 's' }}</span></a>
-{% else %}<p class="empty">Enter the identifier on the first delivery to start its record.</p>{% endfor %}
+{% else %}<p class="empty">{{ 'Enter the identifier on the first delivery to start its record.' if can_inspect else 'No lots are recorded yet.' }}</p>{% endfor %}
 {% endblock %}

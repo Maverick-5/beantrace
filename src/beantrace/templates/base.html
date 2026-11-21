@@ -12,10 +12,12 @@
   <header>
     <div class="wrap mast">
       <a class="brand" href="{{ url_for('home') }}"><img src="{{ url_for('static', filename='coffee-patrol-mark.png') }}" alt="">BeanTrace</a>
-      <div class="mast-actions"><span>Roastery intake</span>
-        {% if session.get('operator') %}<form method="post" action="{{ url_for('logout') }}">
+      <div class="mast-actions">
+        {% if current %}{% if current.is_operator %}<span class="who">{{ current.name }} · {{ current.role }}</span>{% else %}<a class="who mast-link" href="{{ url_for('account_password') }}" title="Change password">{{ current.name }} · {{ current.role }}</a>{% endif %}
+        {% if is_admin %}<a class="mast-link" href="{{ url_for('admin_users') }}">Users</a>{% endif %}
+        <form method="post" action="{{ url_for('logout') }}">
           <input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="sign-out">Sign out</button>
-        </form>{% endif %}
+        </form>{% else %}<span>Roastery intake</span>{% endif %}
       </div>
     </div>
     {% block masthead %}{% endblock %}

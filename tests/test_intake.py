@@ -21,6 +21,14 @@ def encoded_photo():
     return data.tobytes()
 
 
+def decode_qr(png):
+    """OpenCV misses about 2% of small generated codes; upscaling plus a second detector makes the check stable."""
+    image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_GRAYSCALE)
+    image = cv2.resize(image, None, fx=3, fy=3, interpolation=cv2.INTER_NEAREST)
+    decoded = cv2.QRCodeDetector().detectAndDecode(image)[0]
+    return decoded or cv2.QRCodeDetectorAruco().detectAndDecode(image)[0]
+
+
 def open_lot(client):
     home = client.get("/").text
     token = re.search(r'name="csrf" value="([^"]+)"', home)[1]
@@ -39,9 +47,7 @@ def test_qr_intake_and_corrections_survive_restart(tmp_path):
     client = create_app(path, Predictor()).test_client()
     csrf, lot = open_lot(client)
     qr_png = client.get(lot + "/qr.png").data
-    qr = cv2.imdecode(np.frombuffer(qr_png, np.uint8), cv2.IMREAD_GRAYSCALE)
-    decoded, _, _ = cv2.QRCodeDetector().detectAndDecode(qr)
-    assert decoded == "http://localhost" + lot
+    assert decode_qr(qr_png) == "http://localhost" + lot
     upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex}
     photo = encoded_photo()
     draft = client.post(lot + "/photos", data={**upload, "photo": (io.BytesIO(photo), "tray.png")}).location
@@ -83,5 +89,126 @@ def test_manual_intake_and_unreadable_upload(tmp_path):
 
 def test_private_roastery_access(tmp_path):
     client = create_app(tmp_path / "intake.db", password="fixture-pass").test_client()
-    assert client.get("/").status_code == 401
+    assert client.get("/").location == "/login"
     assert client.get("/", auth=("roaster", "fixture-pass")).status_code == 200
+    assert client.get("/", auth=("roaster", "wrong")).location == "/login"
+
+
+class Grader:
+    version = "grade fixture"
+
+    def __init__(self, calls=(("defect", 0.91), ("premium", 0.93))):
+        self.calls = list(calls)
+
+    def __call__(self, beans):
+        return self.calls[: len(beans)]
+
+
+def selected(page, idx):
+    select = re.search(rf'<select[^>]*name="bean_{idx}">(.*?)</select>', page, re.S)[1]
+    choice = re.search(r'<option value="(\w+)" selected', select)
+    return choice[1] if choice else None
+
+
+def test_bean_model_calls_good_and_defect_and_marks_corrections(tmp_path):
+    path = tmp_path / "intake.db"
+    client = create_app(path, grader=Grader()).test_client()
+    csrf, lot = open_lot(client)
+    upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "photo": (io.BytesIO(encoded_photo()), "tray.png")}
+    draft = client.post(lot + "/photos", data=upload).location
+    page = client.get(draft).text
+    assert "Manual labelling · Bean model grade fixture" in page
+    assert "Model check (green beans): 1 of 2 look defective" in page
+    assert "Model: <b>defect</b> · green · 91%" in page and "Model: <b>good</b> · green · premium · 93%" in page
+    assert page.count("crop grade-defect") == 1 and page.count("crop grade-good") == 1
+    assert selected(page, 0) is None  # the inspector picks the defect type
+    assert selected(page, 1) == "normal"  # a confident good call is pre-selected
+    form = {"csrf": csrf, "bean_0": "normal", "bean_1": "broken", "missed": 0}
+    assert client.post(draft, data=form).status_code == 303
+    saved = client.get(draft).text
+    assert saved.count("(corrected)") == 2
+    out = tmp_path / "dataset"
+    export(path, out)
+    rows = (out / "labels.csv").read_text().splitlines()
+    assert rows[0].endswith(",suggested,grade,grade_p")
+    assert [r.split(",")[1] for r in rows[1:]] == ["normal", "broken"]
+    assert rows[1].endswith(",,defect,0.91") and rows[2].endswith(",,premium,0.93")
+    assert (out / "trays.csv").read_text().splitlines()[1].endswith(",,grade fixture")
+
+
+def test_low_confidence_calls_are_unsure_and_not_preselected(tmp_path):
+    client = create_app(tmp_path / "intake.db", grader=Grader([("premium", 0.5), ("longberry", 0.7)])).test_client()
+    csrf, lot = open_lot(client)
+    upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "photo": (io.BytesIO(encoded_photo()), "tray.png")}
+    page = client.get(client.post(lot + "/photos", data=upload).location).text
+    assert "Model: <b>unsure</b> · green · premium · 50%" in page and "crop grade-unsure" in page
+    assert "Model: <b>good</b> · green · longberry · 70%" in page
+    assert selected(page, 0) is None and selected(page, 1) is None
+
+
+def test_pilot_database_from_before_grades_still_opens(tmp_path):
+    path = tmp_path / "old.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript(SCHEMA_V1)
+        db.execute("INSERT INTO lots VALUES ('L','Old lot','2026-01-01T00:00:00+00:00')")
+        db.execute(
+            "INSERT INTO inspections (id,lot,created,photo,overview,missed,saved) "
+            "VALUES ('I','L','2026-01-01T00:00:00+00:00',x'00',x'00',0,'2026-01-01T00:01:00+00:00')"
+        )
+        crop = cv2.imencode(".jpg", np.full((20, 30, 3), 120, np.uint8))[1].tobytes()
+        db.execute("INSERT INTO crops VALUES ('I',0,?,'[0,0,30,20]',NULL,'normal')", (crop,))
+        db.commit()
+    out = tmp_path / "before-migration"
+    export(path, out)  # read-only export of a database intake has not migrated yet
+    assert (out / "trays.csv").read_text().splitlines()[1] == "L,I,1,0,0,,"
+    page = create_app(path).test_client().get("/inspections/I").text
+    assert "0 of 1 classified bean flagged" in page and "Grade model" not in page
+    with closing(sqlite3.connect(path)) as db:
+        assert {"grade", "grade_p"} <= {row[1] for row in db.execute("PRAGMA table_info(crops)")}
+
+
+SCHEMA_V1 = """
+CREATE TABLE lots (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, created TEXT NOT NULL);
+CREATE TABLE inspections (
+    id TEXT PRIMARY KEY, lot TEXT NOT NULL REFERENCES lots(id), created TEXT NOT NULL,
+    photo BLOB NOT NULL, overview BLOB NOT NULL, model TEXT, missed INTEGER,
+    note TEXT NOT NULL DEFAULT '', saved TEXT
+);
+CREATE TABLE crops (
+    inspection TEXT NOT NULL REFERENCES inspections(id), idx INTEGER NOT NULL,
+    image BLOB NOT NULL, box TEXT NOT NULL, suggested TEXT, reviewed TEXT,
+    PRIMARY KEY(inspection, idx)
+);
+"""
+
+
+def test_roasted_calls_name_the_defect_and_preselect_known_types(tmp_path):
+    calls = [("roasted_quaker", 0.92), ("roasted_normal", 0.97)]
+    client = create_app(tmp_path / "intake.db", grader=Grader(calls)).test_client()
+    csrf, lot = open_lot(client)
+    upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "photo": (io.BytesIO(encoded_photo()), "tray.png")}
+    page = client.get(client.post(lot + "/photos", data=upload).location).text
+    assert "Model check (roasted beans): 1 of 2 look defective" in page
+    assert "Model: <b>defect</b> · roasted · quaker · 92%" in page
+    assert selected(page, 0) == "quaker" and selected(page, 1) == "normal"
+
+
+def test_admin_deletes_an_inspection_then_the_lot(tmp_path):
+    path = tmp_path / "intake.db"
+    client = create_app(path).test_client()
+    csrf, lot = open_lot(client)
+    upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "photo": (io.BytesIO(encoded_photo()), "tray.png")}
+    review = client.post(lot + "/photos", data=upload).location
+    assert "Delete this inspection" in client.get(review).text
+    confirm = client.get(review + "/delete").text
+    assert "permanently removes the inspection of lot <b>Delivery 17</b>" in confirm
+    assert client.post(review + "/delete", data={"csrf": "wrong"}).status_code == 403
+    assert client.post(review + "/delete", data={"csrf": csrf}).location == lot + "?notice=deleted"
+    assert client.get(review).status_code == 404
+    assert "and its" not in client.get(lot + "/delete").text  # the lot has no inspections left
+    assert client.post(lot + "/delete", data={"csrf": csrf}).location == "/?notice=deleted"
+    assert client.get(lot).status_code == 404 and "Lot deleted" in client.get("/?notice=deleted").text
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT count(*) FROM crops").fetchone() == (0,)
+        audit = [row[0] for row in db.execute("SELECT key FROM kv WHERE key LIKE 'deletions/%'")]
+    assert len(audit) == 2

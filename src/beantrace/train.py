@@ -4,7 +4,8 @@
 
 Trains one model per target ("label" for defect class, "species" for
 arabica/robusta). The best epoch on validation macro F1 is kept and then
-scored once on the held-out test lots.
+scored once on the held-out test lots. The "roast" and "grade" targets
+train on public datasets through beantrace.public instead of labels.csv.
 """
 
 from __future__ import annotations
@@ -25,10 +26,16 @@ from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 from torchvision import transforms
 
 from . import metrics
-from .classes import CLASS_NAMES, SPECIES
+from .classes import BEAN_MODEL_CLASSES, CLASS_NAMES, GRADE_CLASSES, ROAST_LEVELS, SPECIES
 from .dataset import Sample, read_labels, split_by_lot
 
-TARGETS = {"label": list(CLASS_NAMES), "species": list(SPECIES)}
+TARGETS = {
+    "label": list(CLASS_NAMES),
+    "species": list(SPECIES),
+    "roast": list(ROAST_LEVELS),
+    "grade": list(GRADE_CLASSES),
+    "bean": list(BEAN_MODEL_CLASSES),
+}
 
 
 @dataclass
@@ -56,6 +63,11 @@ class TrainConfig:
         return cls(**{k: v for k, v in data.items() if k in known}, extra=extra)
 
 
+def target_of(sample, target: str) -> str:
+    """Class name of a sample for a target. Only species lives in its own field."""
+    return sample.species if target == "species" else sample.label
+
+
 class BeanDataset(Dataset):
     def __init__(self, samples: list[Sample], target: str, tf):
         self.samples, self.target, self.tf = samples, target, tf
@@ -68,7 +80,7 @@ class BeanDataset(Dataset):
     def __getitem__(self, i):
         s = self.samples[i]
         img = Image.open(s.path).convert("RGB")
-        return self.tf(img), self.index[getattr(s, self.target)]
+        return self.tf(img), self.index[target_of(s, self.target)]
 
 
 def build_transforms(size: int):
@@ -113,18 +125,34 @@ def predict(model: nn.Module, loader: DataLoader, device) -> tuple[list[int], li
 
 
 def run(cfg: TrainConfig, labels_csv: Path) -> dict:
-    seed_everything(cfg.seed)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    out = Path(cfg.out_dir) / f"{cfg.target}_{cfg.model}"
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "config.json").write_text(json.dumps(asdict(cfg), indent=2))
-
+    """Train on a BeanTrace labels.csv with lot-held-out splits."""
+    if cfg.target not in ("label", "species"):
+        raise ValueError(f"Target {cfg.target!r} does not use labels.csv; see beantrace.public for public datasets")
     samples = read_labels(labels_csv)
     if cfg.target == "species":
         samples = [s for s in samples if s.species]
     splits = split_by_lot(samples, seed=cfg.seed)
     if cfg.target == "species" and any({s.species for s in group} != set(SPECIES) for group in splits.values()):
         raise ValueError("Species comparison requires verified examples of both species in each lot-held-out split")
+    return fit(cfg, splits)
+
+
+def fit(cfg: TrainConfig, splits: dict[str, list]) -> dict:
+    """Train on prepared train/val/test splits.
+
+    Each sample needs a `path` and an attribute named after `cfg.target`
+    holding its class name. The best epoch by validation macro F1 is saved
+    as best.pt, then scored once on val and test.
+    """
+    seed_everything(cfg.seed)
+    device = torch.device(
+        "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    )
+    out = Path(cfg.out_dir) / f"{cfg.target}_{cfg.model}"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "config.json").write_text(json.dumps(asdict(cfg), indent=2))
+    print(f"device {device}  " + "  ".join(f"{k} {len(v)}" for k, v in splits.items()))
+
     tf_train, tf_test = build_transforms(cfg.image_size)
     ds = {
         "train": BeanDataset(splits["train"], cfg.target, tf_train),
@@ -135,7 +163,7 @@ def run(cfg: TrainConfig, labels_csv: Path) -> dict:
 
     sampler = None
     if cfg.balanced_sampling:
-        y = [ds["train"].index[getattr(s, cfg.target)] for s in splits["train"]]
+        y = [ds["train"].index[target_of(s, cfg.target)] for s in splits["train"]]
         counts = np.bincount(y, minlength=len(classes)).astype(float)
         weights = [1.0 / counts[c] for c in y]
         sampler = WeightedRandomSampler(weights, num_samples=len(y), replacement=True)
@@ -166,9 +194,16 @@ def run(cfg: TrainConfig, labels_csv: Path) -> dict:
 
         yv, pv = predict(model, loaders["val"], device)
         rep = metrics.summarise([classes[i] for i in yv], [classes[i] for i in pv], classes)
-        history.append({"epoch": epoch, "train_loss": total / len(ds["train"]), "val_macro_f1": rep["macro_f1"]})
+        history.append(
+            {
+                "epoch": epoch,
+                "train_loss": total / len(ds["train"]),
+                "val_accuracy": rep["accuracy"],
+                "val_macro_f1": rep["macro_f1"],
+            }
+        )
         print(
-            f"epoch {epoch:3d}  loss {history[-1]['train_loss']:.4f}  "
+            f"epoch {epoch:3d}  loss {history[-1]['train_loss']:.4f}  val acc {rep['accuracy']:.3f}  "
             f"val macro F1 {rep['macro_f1']:.3f}  ({time.time() - t0:.0f}s)"
         )
         if rep["macro_f1"] > best_f1:
@@ -194,7 +229,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--config", type=Path, default=None)
     p.add_argument("--labels", type=Path, required=True)
     p.add_argument("--model")
-    p.add_argument("--target", choices=sorted(TARGETS))
+    p.add_argument("--target", choices=["label", "species"])
     p.add_argument("--epochs", type=int)
     p.add_argument("--out-dir")
     p.add_argument("--no-pretrained", action="store_true", help="Train from scratch (offline or tests)")

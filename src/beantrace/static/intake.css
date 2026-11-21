@@ -5,7 +5,7 @@
 
 :root {
   --forest:#004225; --cream:#fffef1; --sand:#dfd2a5; --linen:#f9f8f4; --stone:#deddd9;
-  --muted:#545d5c; --sage:#708a65;
+  --muted:#545d5c; --sage:#708a65; --rust:#a2472f;
   color-scheme:light; font:100%/1.55 "Nunito Sans",system-ui,sans-serif; color:var(--forest); background:var(--linen);
 }
 * { box-sizing:border-box }
@@ -69,6 +69,12 @@ figcaption { padding:8px 0; font-size:.9rem }
 .crop strong,.crop small { display:block }
 .crop select { padding:5px }
 .summary { border-inline-start:4px solid var(--sage) }
+.grades { border-inline-start:4px solid var(--stone); margin-bottom:24px }
+.crop.grade-defect { border-color:var(--rust); box-shadow:inset 0 0 0 1px var(--rust) }
+.crop.grade-defect .grade { color:var(--rust) }
+.crop.grade-good .grade { color:var(--sage) }
+.crop.grade-unsure { border-style:dashed; border-color:#80522f }
+.crop.grade-unsure .grade { color:#80522f }
 .count { display:inline-block; border-bottom:1px solid var(--stone); margin:0 14px 6px 0 }
 .note { white-space:pre-wrap }
 .skip { position:absolute; z-index:1; left:12px; top:-100px; padding:10px; background:var(--cream) }
@@ -90,3 +96,38 @@ figcaption { padding:8px 0; font-size:.9rem }
 .mast-actions { display:flex; align-items:center; gap:clamp(10px,2vw,24px) }
 .sign-out { color:var(--cream); border:1px solid #9bb5a2; padding:6px 14px; background:transparent; font-size:.9rem }
 @media(max-width:480px) { .mast-actions:has(form) span { display:none } }
+.mast-link { color:var(--sand); font-weight:700; text-underline-offset:4px }
+.read-only { background:var(--linen); color:var(--muted) }
+.corrected { color:var(--rust); font-weight:400 }
+.secondary { background:transparent; color:var(--forest) }
+.secondary:hover { background:var(--sand) }
+.user-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px 24px; margin:12px 0; padding:16px 20px }
+.user-who { display:grid; gap:2px; min-width:0 }
+.user-who span { color:var(--muted); overflow-wrap:anywhere }
+.user-who .status { color:var(--forest); font-size:.9rem }
+.status-pending { color:#80522f!important; font-weight:700 }
+.status-rejected,.status-disabled { color:var(--rust)!important }
+.user-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.user-actions label { margin:0 }
+.user-actions select { width:auto }
+.user-actions button { padding:8px 18px }
+.user-self { margin:0; color:var(--muted) }
+@media(max-width:540px) { .user-actions,.user-actions select { width:100% } .user-actions select { flex:1 } }
+.narrow { max-width:520px }
+.narrow label:first-of-type { margin-top:0 }
+.narrow small { display:block; margin-top:6px }
+.narrow button { margin-top:20px }
+.form-error { color:#8f251e; background:#ffebe4; padding:10px 14px; border-radius:6px }
+.saved-note { background:#e6eedd; border-color:#cddcc2 }
+.reset-note { border-inline-start:4px solid #80522f }
+.temporary code { display:inline-block; font-size:1.35rem; letter-spacing:.04em; padding:8px 14px; background:var(--linen); border:1px solid var(--stone); border-radius:6px; user-select:all; overflow-wrap:anywhere }
+a.who { color:var(--sand); font-size:.75rem; letter-spacing:.16em; text-transform:uppercase; font-weight:400 }
+@media(max-width:480px) { .mast-actions:has(form) .who { display:none } }
+.touching { border-inline-start:4px solid var(--rust); background:#fff4ee }
+.touching h2 { font-size:1.4rem; margin:0 0 6px }
+.danger { border-inline-start:4px solid var(--rust) }
+.danger-button { background:var(--rust); border-color:var(--rust); margin-top:12px }
+.danger-button:hover { background:#7f3522 }
+.cancel-link { margin-left:16px }
+.admin-actions { margin-top:40px; padding-top:16px; border-top:1px solid var(--stone) }
+.danger-link { color:var(--rust) }

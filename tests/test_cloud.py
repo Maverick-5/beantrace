@@ -19,6 +19,10 @@ class MemoryStore(dict):
     def keys(self, prefix):
         return [key for key in self if key.startswith(prefix)]
 
+    def delete(self, keys):
+        for key in keys:
+            self.pop(key, None)
+
 
 def test_private_hosted_upload_review_and_feed():
     store = MemoryStore()
@@ -71,3 +75,40 @@ def test_operator_login_returns_to_lot_and_logout_protects_it():
     assert client.post("/logout", data={"csrf": csrf}).status_code == 403
     assert client.post("/logout", data={"csrf": current}).location == "/login"
     assert client.get(f"/lots/{lot}").location == "/login"
+
+
+def test_hosted_review_shows_model_calls_and_touching_warning():
+    import random
+
+    from beantrace.segment import find_beans
+    from scripts.make_synthetic import make_photo
+
+    class Grader:
+        version = "onnx fixture"
+
+        def __call__(self, beans):
+            return [("defect", 0.9)] + [("premium", 0.95)] * (len(beans) - 1)
+
+    store = MemoryStore()
+    client = create_cloud(store, "test", "stable-secret", grader=Grader()).test_client()
+    auth = ("roaster", "test")
+    csrf = re.search('name="csrf" value="([^"]+)', client.get("/", auth=auth).text)[1]
+    lot = client.post("/lots", data={"csrf": csrf, "name": "Lot 5"}, auth=auth).location
+
+    def upload(image, tray):
+        photo = cv2.imencode(".png", image)[1].tobytes()
+        digest = hashlib.sha256(photo).hexdigest()
+        client.post(f"{lot}/parts/{tray}/0", data=photo, headers={"X-CSRF-Token": csrf}, auth=auth)
+        form = {"csrf": csrf, "upload_id": tray, "part": digest}
+        return client.post(lot + "/photos", data=form, auth=auth).location
+
+    spread, _ = make_photo(["normal"] * 6, random.Random(9))
+    page = client.get(upload(spread, "e" * 32), auth=auth).text
+    n = len(find_beans(spread))
+    assert f"Model check (green beans): 1 of {n} look defective" in page and "Bean model onnx fixture" in page
+    assert "Many beans are touching" not in page
+    pile = np.full((240, 270, 3), 230, np.uint8)
+    yy, xx = np.ogrid[:240, :270]
+    for x, y in [(58 + 29 * col, 65 + 23 * row) for row in range(5) for col in range(6)]:
+        pile[((xx - x) / 18) ** 2 + ((yy - y) / 15) ** 2 <= 1] = (60, 80, 100)
+    assert "Many beans are touching" in client.get(upload(pile, "f" * 32), auth=auth).text

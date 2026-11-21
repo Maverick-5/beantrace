@@ -1,26 +1,26 @@
 """Vercel intake. Each lot, tray and completed review has an immutable private Blob key."""
 
 import hashlib
-import hmac
 import io
 import json
 import os
 import re
-import secrets
 import uuid
 from collections import Counter
 from datetime import timedelta
 from functools import lru_cache
+from pathlib import Path
 from zipfile import ZIP_STORED, ZipFile
 
 import cv2
 import qrcode
-from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, g, redirect, render_template, request, url_for
 
+from . import accounts
 from .classes import CLASS_NAMES
-from .grade import grade_sample
+from .grade import grade_sample, model_summary, review_crops
 from .intake import CHOICES, jpeg, now, read_tray
-from .segment import find_beans, square_pad
+from .segment import find_beans, square_pad, touching_fraction
 
 ID = re.compile(r"[a-f0-9]{32}")
 CHUNK = 1024 * 1024
@@ -55,35 +55,51 @@ class PrivateBlobs:
     def keys(self, prefix):
         return [blob.pathname for blob in self.sdk.query_blobs(prefix=prefix)]
 
+    def delete(self, keys):
+        keys = list(keys)
+        for start in range(0, len(keys), 1000):
+            self.sdk.delete_blob(keys[start : start + 1000])
 
-def photo_archive(raw, predictor=None):
+
+def photo_archive(raw, predictor=None, grader=None):
     image = read_tray(io.BytesIO(raw))
     beans = find_beans(image)
     suggestions = predictor(beans) if predictor else [None] * len(beans)
+    grades = grader(beans) if grader else [(None, None)] * len(beans)
     overview = image.copy()
     stream = io.BytesIO()
     manifest = {
         "created": now(),
         "model": predictor.version if predictor else None,
+        "grade_model": grader.version if grader else None,
+        "touching": touching_fraction(image),
         "crops": [],
         "size": len(raw),
         "sha256": hashlib.sha256(raw).hexdigest(),
     }
     with ZipFile(stream, "w", ZIP_STORED) as z:
-        for bean, suggestion in zip(beans, suggestions, strict=True):
+        for bean, suggestion, (grade, grade_p) in zip(beans, suggestions, grades, strict=True):
             x, y, w, h = bean.bbox
             cv2.rectangle(overview, (x, y), (x + w - 1, y + h - 1), (42, 118, 32), 2)
             for color, width in [((0, 0, 0), 3), ((255, 255, 255), 1)]:
                 cv2.putText(overview, str(bean.index + 1), (x, y + 15), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, width)
             crop = cv2.resize(square_pad(bean.image), (224, 224), interpolation=cv2.INTER_AREA)
             z.writestr(f"crops/{bean.index}.jpg", jpeg(crop))
-            manifest["crops"].append({"idx": bean.index, "suggested": suggestion, "box": bean.bbox})
+            manifest["crops"].append(
+                {"idx": bean.index, "suggested": suggestion, "box": bean.bbox, "grade": grade, "grade_p": grade_p}
+            )
         z.writestr("overview.jpg", jpeg(overview))
         z.writestr("manifest.json", json.dumps(manifest))
     return stream.getvalue()
 
 
-def create_cloud(store, password, secret, predictor=None):
+def vercel_client():
+    """The visitor's address. Vercel sets x-real-ip and overwrites x-forwarded-for at its edge."""
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    return request.headers.get("x-real-ip") or forwarded or request.remote_addr or "unknown"
+
+
+def create_cloud(store, password, secret, predictor=None, grader=None):
     if not password or not secret:
         raise ValueError("Hosted intake requires an operator password and a session key")
     app = Flask(__name__)
@@ -95,57 +111,8 @@ def create_cloud(store, password, secret, predictor=None):
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
         SESSION_REFRESH_EACH_REQUEST=False,
     )
-    # Rotating the operator password also invalidates previously issued login cookies.
-    operator_session = hmac.new(secret.encode(), b"operator-session:" + password.encode(), hashlib.sha256).hexdigest()
-
-    def valid_login(username, candidate):
-        return hmac.compare_digest(candidate.encode(), password.encode()) and username == "roaster"
-
-    @app.before_request
-    def protect():
-        if request.endpoint == "static":
-            return None
-        if request.endpoint != "login" and session.get("operator") != operator_session:
-            auth = request.authorization
-            feed_request = request.endpoint in {"feed", "asset"}
-            # Browsers can replay cached Basic credentials after a user has signed out.
-            allow_basic = feed_request or not request.headers.get("Sec-Fetch-Mode")
-            if not (allow_basic and auth and auth.type == "basic" and valid_login(auth.username, auth.password or "")):
-                if feed_request:
-                    return Response("Sign-in required.", 401, {"WWW-Authenticate": 'Basic realm="BeanTrace"'})
-                if request.method != "GET":
-                    return Response("Sign in again before submitting.", 401)
-                if request.endpoint in {"lot", "review", "tray_image"}:
-                    session["return_to"] = url_for(request.endpoint, **request.view_args)
-                return redirect(url_for("login"))
-        if "csrf" not in session:
-            session["csrf"] = secrets.token_urlsafe(24)
-        if request.method == "POST":
-            token = request.headers.get("X-CSRF-Token") or request.form.get("csrf", "")
-            if not hmac.compare_digest(session["csrf"].encode(), token.encode()):
-                abort(403, "Reload the page and try again.")
-        return None
-
-    @app.route("/login", methods=["GET", "POST"])
-    def login():
-        if session.get("operator") == operator_session:
-            return redirect(url_for("home"))
-        if request.method == "GET":
-            return render_template("login.html")
-        username = request.form.get("username", "").strip()
-        if not valid_login(username, request.form.get("password", "")):
-            return render_template("login.html", username=username, error="Check your username and password."), 401
-        destination = session.get("return_to", url_for("home"))
-        session.clear()
-        session.permanent = True
-        session["operator"] = operator_session
-        session["csrf"] = secrets.token_urlsafe(24)
-        return redirect(destination, 303)
-
-    @app.post("/logout")
-    def logout():
-        session.clear()
-        return redirect(url_for("login"), 303)
+    # Rotating the operator password also invalidates previously issued operator login cookies.
+    accounts.install(app, store, password, secret, client_address=vercel_client)
 
     @app.after_request
     def private(response):
@@ -249,7 +216,7 @@ def create_cloud(store, password, secret, predictor=None):
             if not 1 <= len(hashes) <= MAX_PHOTO // CHUNK or any(not re.fullmatch(r"[a-f0-9]{64}", h) for h in hashes):
                 abort(400, "Enable JavaScript and choose a JPEG, PNG or WebP photo up to 16 MiB.")
             raw = b"".join(require(f"parts/{lot_id}/{tray}/{i}-{h}") for i, h in enumerate(hashes))
-            data = photo_archive(raw, predictor)
+            data = photo_archive(raw, predictor, grader)
             # Only publish the tray after its complete, content-addressed original and timestamp exist.
             # Concurrent submissions with the same form ID must refer to the first accepted original.
             spec = json.dumps(hashes).encode()
@@ -281,7 +248,14 @@ def create_cloud(store, password, secret, predictor=None):
                 store.put_once(
                     key + "/review.json",
                     json.dumps(
-                        {"record": record_id, "labels": labels, "missed": missed, "saved": now(), "note": note}
+                        {
+                            "record": record_id,
+                            "labels": labels,
+                            "missed": missed,
+                            "saved": now(),
+                            "note": note,
+                            "by": g.user.username,
+                        }
                     ).encode(),
                 )
             return redirect(url_for("review", record_id=record_id), 303)
@@ -289,13 +263,14 @@ def create_cloud(store, password, secret, predictor=None):
         labels = decision.get("labels", [])
         lot_id = record_id.split(".")[0]
         r = {**m, **decision, "lot": lot_id, "name": lot_name(lot_id), "id": record_id}
-        crops = [{**c, "reviewed": labels[c["idx"]] if saved else None} for c in m["crops"]]
+        crops = review_crops({**c, "reviewed": labels[c["idx"]] if saved else None} for c in m["crops"])
         return render_template(
             "review.html",
             r=r,
             crops=crops,
             choices=CHOICES,
             counts=grade_sample(x for x in labels if x in CLASS_NAMES),
+            grades=model_summary(crops),
             uncertain=labels.count("uncertain"),
             rejected=labels.count("not_a_bean"),
         )
@@ -312,6 +287,38 @@ def create_cloud(store, password, secret, predictor=None):
             if entry not in z.namelist():
                 abort(404)
             return Response(z.read(entry), mimetype="image/jpeg")
+
+    def record_deletion(kind, lot_id, name, records):
+        event = {"kind": kind, "lot": lot_id, "name": name, "records": records, "by": g.user.username, "at": now()}
+        store.put_once(f"deletions/{accounts.stamp()}", json.dumps(event).encode())
+
+    @app.route("/lots/<lot_id>/delete", methods=["GET", "POST"])
+    def delete_lot(lot_id):
+        name = lot_name(lot_id)
+        records = sorted(r["id"] for r in listing(lot_id))
+        if request.method == "GET":
+            return render_template(
+                "delete.html", kind="lot", name=name, count=len(records), back=url_for("lot", lot_id=lot_id)
+            )
+        record_deletion("lot", lot_id, name, records)
+        store.delete(store.keys(f"trays/{lot_id}/") + store.keys(f"parts/{lot_id}/") + [f"lots/{lot_id}"])
+        archive.cache_clear()
+        return redirect(url_for("home", notice="deleted"), 303)
+
+    @app.route("/inspections/<record_id>/delete", methods=["GET", "POST"])
+    def delete_inspection(record_id):
+        key = record_key(record_id)
+        require(key + "/tray.zip")
+        lot_id, tray = record_id.split(".")
+        name = lot_name(lot_id)
+        if request.method == "GET":
+            created = require(key + "/created").decode()
+            back = url_for("review", record_id=record_id)
+            return render_template("delete.html", kind="inspection", name=name, created=created, back=back)
+        record_deletion("inspection", lot_id, name, [record_id])
+        store.delete(store.keys(key + "/") + store.keys(f"parts/{lot_id}/{tray}/"))
+        archive.cache_clear()
+        return redirect(url_for("lot", lot_id=lot_id, notice="deleted"), 303)
 
     @app.get("/feed")
     def feed():
@@ -342,5 +349,21 @@ def create_cloud(store, password, secret, predictor=None):
     return app
 
 
+MODELS = Path(__file__).resolve().parents[2] / "models"
+
+
+def bundled_bean_model():
+    """The green + roasted model if present, else the green-only one."""
+    return next((p for p in (MODELS / "bean.onnx", MODELS / "grade.onnx") if p.is_file()), None)
+
+
 def from_environment():
-    return create_cloud(PrivateBlobs(), os.environ["BEANTRACE_PASSWORD"], os.environ["BEANTRACE_SESSION_KEY"])
+    grader = None
+    path = bundled_bean_model()
+    if path:
+        from .predict import OnnxGradeModel
+
+        grader = OnnxGradeModel(path)
+    return create_cloud(
+        PrivateBlobs(), os.environ["BEANTRACE_PASSWORD"], os.environ["BEANTRACE_SESSION_KEY"], grader=grader
+    )
