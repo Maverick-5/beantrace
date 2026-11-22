@@ -116,21 +116,28 @@ A private repo needs a GitHub token to clone on Colab.
 
 Both apps run one bean model on every crop. It says whether the bean is **green or roasted**, calls it **good**, **defect** or **unsure** with its confidence and, for roasted beans, names the defect (quaker, fragment, under-roasted, burnt, insect or mould). The review page shows a tray tally and the bean stage. A call of 80 % or more pre-selects the matching label: normal, quaker, burnt, under-roasted or broken. The inspector chooses the type for other defects and checks the unsure ones. Labels that differ from the model's call are marked corrected after saving. The model is `models/bean.onnx` and runs through OpenCV, so the hosted app needs no PyTorch. Pass `--no-grade-model` to the local app to hide it.
 
-It is a MobileNetV3 trained on 1,211 green-bean photos (a Kaggle subset of USK-Coffee) and 2,786 roasted-bean photos (Roasted Coffee Defect Dataset). Each bean is cropped onto white as intake crops it, with and without its shadow.
+It is a ConvNeXt-Nano (pretrained on ImageNet-12k) trained on 1,211 green-bean photos (a Kaggle subset of USK-Coffee) and 2,786 roasted-bean photos (Roasted Coffee Defect Dataset). Each bean is cropped onto white as intake crops it, with and without its shadow. Training also shows each bean as a phone might capture it: JPEG compression, blur, sensor noise, warm or cool light, and fewer pixels from further away. Light-colour changes stay within about 12 %, because colour is the main defect signal. It replaced a MobileNetV3 that scored as well on clean photos but failed on phone-like ones.
 
-| Check | Green | Roasted |
+The checks below place 599 held-out test beans on synthetic trays, alter the tray photo, and run the cropper and model as the app does. Figures are good-vs-defect calls that were right.
+
+| Check | Previous MobileNetV3 | ConvNeXt-Nano (live) |
 | --- | --- | --- |
-| Held-out test accuracy, 10 classes | 600 beans: 96.0 % (macro F1 0.93) | |
-| Synthetic trays: beans picked one-to-one | 182 / 182 | 417 / 417 |
-| Green vs roasted correct | 182 / 182 | 417 / 417 |
-| Defects caught | 44 / 45 | 218 / 221 |
-| Good beans flagged as defect | 2 / 137 | 5 / 196 |
+| Held-out test accuracy, 10 classes (600 beans) | 96.0 % (macro F1 0.93) | 95.0 % (macro F1 0.89) |
+| Clean tray photo | 98.2 % | 97.8 % |
+| Strong JPEG compression | 83.0 % | 96.5 % |
+| Slight blur | 84.5 % | 97.0 % |
+| Warm lamp light | 68.1 % | 96.5 % |
+| Sensor noise | 62.8 % | 97.3 % |
+| Phone further away | 92.2 % | 96.7 % |
+| Mix of the above | 62.1 % | 92.7 % |
+| Mix: good beans flagged as defect | 65.2 % | 8.4 % |
+| Mix: green vs roasted correct | 91.0 % | 100 % |
 
-These are public-dataset numbers for beans spread apart. Burnt and insect/mould beans have only about 50 training photos each and are the least reliable. Partner-labelled deliveries are still needed to measure the model on the roastery's own beans and phone. The green part of the training data is non-commercial (USK-Coffee).
+These are public-dataset numbers for beans spread apart, not the roastery's own beans and phone. Burnt and insect/mould beans have only about 50 training photos each and are the least reliable; the new model sends more of them to another defect type (still flagged as defect) than the old one did. Partner-labelled deliveries are still needed to measure the model properly. The green part of the training data is non-commercial (USK-Coffee).
 
 When more than a quarter of the bean area is in touching clumps, the review page warns that crops and calls are unreliable. The cropper splits a blob only when it is pinched or clearly larger than a typical bean, so long single beans are not cut in two.
 
-Retrain with `beantrace-public train --dataset bean --data <green dataset> --roasted-data <roasted dataset>` (or the Colab notebook), then `beantrace-public export --checkpoint <run>/best.pt --out models/bean` and deploy.
+Retrain with `beantrace-public train --dataset bean --data <green dataset> --roasted-data <roasted dataset> --config configs/bean.yaml` (or the Colab notebook), then `beantrace-public export --checkpoint <run>/best.pt --out models/bean` and deploy.
 
 ### Deleting lots and inspections
 

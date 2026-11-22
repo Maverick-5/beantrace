@@ -51,6 +51,7 @@ class TrainConfig:
     balanced_sampling: bool = True
     num_workers: int = 2
     seed: int = 42
+    augment: str = "basic"  # "phone" adds JPEG, blur, noise, lighting and distance changes seen in phone photos
     out_dir: str = "runs/cnn"
     extra: dict = field(default_factory=dict)
 
@@ -83,21 +84,64 @@ class BeanDataset(Dataset):
         return self.tf(img), self.index[target_of(s, self.target)]
 
 
-def build_transforms(size: int):
+class PhoneCapture:
+    """Randomly degrade a crop the way a phone tray photo does: distance, light colour, blur, noise, JPEG.
+
+    Light-colour shifts stay within about 12 % per channel. Colour is the main defect
+    signal, so the model should tolerate a lamp's tint, not learn to ignore colour.
+    """
+
+    def __init__(self, p: float = 0.8, seed: int | None = None):
+        self.p = p
+        # Without a seed, use the global generator: PyTorch reseeds it per DataLoader worker, so workers
+        # don't repeat each other. The module itself can't be stored, as workers pickle this transform.
+        self.rng = random.Random(seed) if seed is not None else None
+
+    def __call__(self, img: Image.Image) -> Image.Image:
+        import io
+
+        from PIL import ImageFilter
+
+        r = self.rng or random
+        if r.random() > self.p:
+            return img
+        w, h = img.size
+        if r.random() < 0.5:  # further from the tray: fewer pixels per bean
+            f = r.uniform(0.3, 0.8)
+            img = img.resize((max(8, int(w * f)), max(8, int(h * f))), Image.BILINEAR).resize((w, h), Image.BILINEAR)
+        arr = np.asarray(img).astype(np.float32)
+        if r.random() < 0.6:  # warm or cool light and exposure
+            gain = r.uniform(0.7, 1.15)
+            tint = r.uniform(-0.12, 0.12)
+            arr *= gain * np.array([1 + tint, 1 + tint / 4, 1 - tint], np.float32)
+        if r.random() < 0.5:  # sensor noise
+            arr += np.random.default_rng(r.getrandbits(32)).normal(0, r.uniform(2, 12), arr.shape)
+        img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+        if r.random() < 0.4:
+            img = img.filter(ImageFilter.GaussianBlur(r.uniform(0.3, 1.8)))
+        if r.random() < 0.6:
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=r.randint(25, 90))
+            img = Image.open(io.BytesIO(buf.getvalue())).convert("RGB")
+        return img
+
+
+def build_transforms(size: int, augment: str = "basic"):
+    if augment not in ("basic", "phone"):
+        raise ValueError(f"Unknown augment {augment!r}; use 'basic' or 'phone'")
     norm = transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
-    train = transforms.Compose(
-        [
-            transforms.RandomResizedCrop(size, scale=(0.8, 1.0)),
-            transforms.RandomHorizontalFlip(),
-            transforms.RandomVerticalFlip(),
-            transforms.RandomRotation(180, fill=255),
-            # Mild colour jitter only: colour is the main defect signal, so heavy
-            # jitter would teach the model to ignore it.
-            transforms.ColorJitter(brightness=0.15, contrast=0.15, saturation=0.05, hue=0.0),
-            transforms.ToTensor(),
-            norm,
-        ]
-    )
+    steps = [
+        transforms.RandomResizedCrop(size, scale=(0.8, 1.0)),
+        transforms.RandomHorizontalFlip(),
+        transforms.RandomVerticalFlip(),
+        transforms.RandomRotation(180, fill=255),
+        # Mild colour jitter only: colour is the main defect signal, so heavy
+        # jitter would teach the model to ignore it.
+        transforms.ColorJitter(brightness=0.15, contrast=0.15, saturation=0.05, hue=0.0),
+    ]
+    if augment == "phone":
+        steps.append(PhoneCapture())
+    train = transforms.Compose([*steps, transforms.ToTensor(), norm])
     test = transforms.Compose([transforms.Resize((size, size)), transforms.ToTensor(), norm])
     return train, test
 
@@ -153,7 +197,7 @@ def fit(cfg: TrainConfig, splits: dict[str, list]) -> dict:
     (out / "config.json").write_text(json.dumps(asdict(cfg), indent=2))
     print(f"device {device}  " + "  ".join(f"{k} {len(v)}" for k, v in splits.items()))
 
-    tf_train, tf_test = build_transforms(cfg.image_size)
+    tf_train, tf_test = build_transforms(cfg.image_size, cfg.augment)
     ds = {
         "train": BeanDataset(splits["train"], cfg.target, tf_train),
         "val": BeanDataset(splits["val"], cfg.target, tf_test),
