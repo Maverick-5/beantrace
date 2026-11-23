@@ -125,6 +125,11 @@ a.who { color:var(--sand); font-size:.75rem; letter-spacing:.16em; text-transfor
 @media(max-width:480px) { .mast-actions:has(form) .who { display:none } }
 .touching { border-inline-start:4px solid var(--rust); background:#fff4ee }
 .touching h2 { font-size:1.4rem; margin:0 0 6px }
+.retake ul { margin:8px 0; padding-inline-start:20px }
+.stage { border:0; padding:0; margin:12px 0; display:flex; flex-wrap:wrap; gap:8px 18px }
+.stage legend { font-weight:700; margin-bottom:6px }
+.stage label { display:flex; align-items:center; gap:6px; font-weight:400; white-space:nowrap }
+.stage input { width:20px; height:20px; min-height:0; padding:0; margin:0; accent-color:var(--forest) }
 .danger { border-inline-start:4px solid var(--rust) }
 .danger-button { background:var(--rust); border-color:var(--rust); margin-top:12px }
 .danger-button:hover { background:#7f3522 }

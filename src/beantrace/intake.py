@@ -22,7 +22,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from . import accounts
 from .classes import CLASS_NAMES
 from .grade import grade_sample, model_summary, review_crops
-from .segment import find_beans, touching_fraction
+from .segment import RETAKE_REASONS, check_tray, find_background, find_beans
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS lots (
@@ -48,8 +48,42 @@ MIGRATIONS = (
     ("crops", "grade_p", "REAL"),
     ("inspections", "reviewer", "TEXT"),
     ("inspections", "touching", "REAL"),
+    ("inspections", "stage", "TEXT"),
+    ("inspections", "tray_check", "TEXT"),
 )
 CHOICES = (*CLASS_NAMES, "uncertain", "not_a_bean")
+STAGES = ("green", "roasted")
+
+
+def form_stage(value):
+    """The tray stage the inspector chose, or None to let the bean model decide."""
+    return value if value in STAGES else None
+
+
+def analyse_tray(image, predictor=None, grader=None, stage=None):
+    """Crop the beans, check the photo, and run the models only when the photo passes.
+
+    Returns (beans, check, suggestions, grades). A failed check leaves every
+    suggestion and model call empty: calls on bad crops look confident and mislead.
+    """
+    background = find_background(image)
+    beans = find_beans(image, background=background)
+    check = check_tray(image, beans, background)
+    nothing = [None] * len(beans)
+    suggestions = predictor(beans) if predictor and check.ok else nothing
+    if grader and check.ok:
+        grades = grader(beans, stage=stage) if stage else grader(beans)
+    else:
+        grades = [(None, None)] * len(beans)
+    return beans, check, suggestions, grades
+
+
+def review_context(record):
+    """Template fields for a stored inspection: the photo check as a dict and the retake reasons."""
+    r = dict(record)
+    check = r.pop("tray_check", None)
+    r["check"] = json.loads(check) if isinstance(check, str) else check
+    return r
 
 
 def now():
@@ -212,9 +246,8 @@ def create_app(database, predictor=None, password=None, grader=None):
             abort(400, "Select a tray photo.")
         original = file.read()
         image = read_tray(io.BytesIO(original))
-        beans = find_beans(image)
-        suggestions = predictor(beans) if predictor else [None] * len(beans)
-        grades = grader(beans) if grader else [(None, None)] * len(beans)
+        stage = form_stage(request.form.get("stage"))
+        beans, check, suggestions, grades = analyse_tray(image, predictor, grader, stage)
         rows = []
         overview = image.copy()
         for bean, suggestion, (grade, grade_p) in zip(beans, suggestions, grades, strict=True):
@@ -229,8 +262,8 @@ def create_app(database, predictor=None, password=None, grader=None):
             rows.append((record_id, bean.index, jpeg(bean.image), json.dumps(bean.bbox), suggestion, grade, grade_p))
         with db():
             cursor = db().execute(
-                "INSERT INTO inspections (id,lot,created,photo,overview,model,grade_model,touching) "
-                "VALUES (?,?,?,?,?,?,?,?) "
+                "INSERT INTO inspections (id,lot,created,photo,overview,model,grade_model,touching,stage,tray_check) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(id) DO NOTHING",
                 (
                     record_id,
@@ -240,7 +273,9 @@ def create_app(database, predictor=None, password=None, grader=None):
                     jpeg(overview),
                     predictor.version if predictor else None,
                     grader.version if grader else None,
-                    touching_fraction(image),
+                    check.touching,
+                    stage,
+                    json.dumps(check.as_dict()),
                 ),
             )
             if cursor.rowcount:
@@ -255,7 +290,7 @@ def create_app(database, predictor=None, password=None, grader=None):
     def review(record_id):
         record = one(
             "SELECT i.id,i.lot,i.created,i.saved,i.missed,i.note,i.model,i.grade_model,i.reviewer AS by,"
-            "i.touching,l.name FROM inspections i "
+            "i.touching,i.stage,i.tray_check,l.name FROM inspections i "
             "JOIN lots l ON l.id=i.lot WHERE i.id=?",
             (record_id,),
         )
@@ -294,7 +329,8 @@ def create_app(database, predictor=None, password=None, grader=None):
         crops = review_crops(crops)
         return render_template(
             "review.html",
-            r=record,
+            r=review_context(record),
+            retake_reasons=RETAKE_REASONS,
             crops=crops,
             choices=CHOICES,
             counts=grade_sample(x for x in labels if x in CLASS_NAMES),

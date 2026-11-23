@@ -111,4 +111,7 @@ def test_hosted_review_shows_model_calls_and_touching_warning():
     yy, xx = np.ogrid[:240, :270]
     for x, y in [(58 + 29 * col, 65 + 23 * row) for row in range(5) for col in range(6)]:
         pile[((xx - x) / 18) ** 2 + ((yy - y) / 15) ** 2 <= 1] = (60, 80, 100)
-    assert "Many beans are touching" in client.get(upload(pile, "f" * 32), auth=auth).text
+    retake = client.get(upload(pile, "f" * 32), auth=auth).text
+    # A pile fails the photo check: the inspector is asked to retake it and no model calls are shown.
+    assert "Retake this photo" in retake and "Most beans touch or lie on top of each other." in retake
+    assert "Model check" not in retake and "Model: <b>" not in retake

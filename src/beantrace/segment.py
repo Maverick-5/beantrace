@@ -23,26 +23,149 @@ class BeanCrop:
     mask: np.ndarray  # uint8 mask of the bean inside the crop
 
 
-def foreground_mask(image_bgr: np.ndarray, min_diff: float = 18.0) -> np.ndarray:
-    """Mark every pixel whose colour differs clearly from the background.
+SHEET_MIN_FRAC = 0.15  # a sheet smaller than this share of the photo is not trusted as the tray
+SHEET_MAX_CHROMA = 22.0  # paper, card and trays are near-neutral; green and roasted beans are not
+SHEET_MIN_L = 120.0  # OpenCV 8-bit Lab lightness; the sheet must be clearly light
+SHEET_BEAN_MAX_FRAC = 0.005  # largest share of a sheet one bean can cover; a bean on A5 card is ~0.25%
+SHEET_MAX_TEXTURE = 17.0  # local lightness std; paper towel embossing ~8-12, a bag of beans ~20-26
 
-    The background colour is the median of the photo's border, measured in
-    Lab space. A global Otsu threshold is not used on purpose: with very dark
-    and very pale beans in one photo it splits dark from everything else and
-    loses the pale (immature) beans.
+
+@dataclass(frozen=True)
+class Background:
+    """Where beans can be in a photo and what the surface under them looks like."""
+
+    region: np.ndarray  # uint8 mask: the sheet the beans lie on, or the whole photo
+    colour: np.ndarray  # median Lab colour of the bare surface
+    threshold: float  # Lab distance from that colour that counts as "not background"
+    sheet: bool  # True when a light sheet was found and everything outside it is ignored
+    light: bool  # True when the surface is lighter than beans, as the pile pass assumes
+
+
+def _blurred_lab(image_bgr: np.ndarray) -> np.ndarray:
+    return cv2.GaussianBlur(cv2.cvtColor(image_bgr, cv2.COLOR_BGR2LAB), (5, 5), 0).astype(np.float32)
+
+
+def _enclosed(component: np.ndarray) -> np.ndarray:
+    """Areas inside the sheet's outline that the sheet surrounds: beans and piles, not notches.
+
+    Something lying over the sheet's edge (a bag, a hand) leaves a notch that
+    reaches the sheet's convex outline; beans lie inside it. A pile can touch
+    such a notch at one point, so both are thinned first to tell them apart.
     """
-    lab = cv2.GaussianBlur(cv2.cvtColor(image_bgr, cv2.COLOR_BGR2LAB), (5, 5), 0).astype(np.float32)
-    b = max(2, min(lab.shape[:2]) // 50)
+    h, w = component.shape
+    contours, _ = cv2.findContours(component, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    hull = np.zeros_like(component)
+    cv2.drawContours(hull, [cv2.convexHull(np.concatenate(contours))], -1, 255, cv2.FILLED)
+    holes = cv2.bitwise_and(hull, cv2.bitwise_not(component))
+    k = max(3, min(h, w) // 15) | 1  # wider than the neck where a pile meets a notch
+    thin = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    # Thinning leaves a notch's core about k/2 from the outline, so the rim must be wider than that.
+    r = (3 * k // 2) | 1
+    rim = cv2.bitwise_and(hull, cv2.bitwise_not(cv2.erode(hull, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (r, r)))))
+    n, labels = cv2.connectedComponents(holes)
+    # A hole that stays clear of the rim is enclosed: a bean or a pile on the sheet.
+    touching_rim = np.unique(labels[rim > 0])
+    enclosed = np.setdiff1d(np.arange(1, n), touching_rim)
+    keep = np.isin(labels, enclosed).astype(np.uint8) * 255
+    open_holes = np.isin(labels, touching_rim[touching_rim > 0]).astype(np.uint8) * 255
+    if cv2.countNonZero(open_holes):
+        n, labels = cv2.connectedComponents(cv2.erode(open_holes, thin))
+        inner = np.setdiff1d(np.arange(1, n), labels[rim > 0])
+        cores = np.isin(labels, inner).astype(np.uint8) * 255
+        # Grow the kept cores back, a little past the thinning, but never beyond the holes.
+        keep |= cv2.bitwise_and(cv2.dilate(cores, thin, iterations=2), open_holes)
+    return keep
+
+
+def _sheet(image_bgr: np.ndarray, lab: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """(sheet, bare): the filled sheet and the bare sheet pixels around the beans, or None."""
+    h, w = image_bgr.shape[:2]
+    lightness = lab[..., 0]
+    chroma = np.hypot(lab[..., 1] - 128, lab[..., 2] - 128)
+    otsu, _ = cv2.threshold(lightness.astype(np.uint8), 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    # Bare sheet is smooth at the scale of a bean; a clear bag of beans or a printed label is not.
+    win = max(5, min(h, w) // 45) | 1
+    mean = cv2.blur(lightness, (win, win))
+    rough = np.sqrt(np.maximum(cv2.blur(lightness * lightness, (win, win)) - mean * mean, 0)) > SHEET_MAX_TEXTURE
+    light = ((lightness >= max(otsu, SHEET_MIN_L)) & (chroma <= SHEET_MAX_CHROMA) & ~rough).astype(np.uint8) * 255
+    k = max(3, min(h, w) // 80) | 1
+    light = cv2.morphologyEx(light, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    # A wide opening keeps open sheet but drops light areas broken up by many objects.
+    o = max(3, min(h, w) // 20) | 1
+    light = cv2.morphologyEx(light, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (o, o)))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(light)
+    if n < 2:
+        return None
+    largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    if stats[largest, cv2.CC_STAT_AREA] < SHEET_MIN_FRAC * h * w:
+        return None
+    component = (labels == largest).astype(np.uint8) * 255
+    sheet = cv2.bitwise_or(component, _enclosed(component))
+    e = max(3, min(h, w) // 100) | 1
+    trim = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (e, e))
+    bare = cv2.erode(component, trim)
+    if cv2.countNonZero(sheet) < 0.98 * h * w:
+        sheet = cv2.erode(sheet, trim)  # drop the sheet's rim and its shadow
+    return sheet, bare
+
+
+def sheet_mask(image_bgr: np.ndarray) -> np.ndarray | None:
+    """Mask of the plain light sheet or tray under the beans, or None when there is none.
+
+    Phone photos often show the table, a bag or a sleeve around the sheet. The
+    largest smooth, light, near-neutral area is taken as the sheet; the beans
+    on it are holes in that area and are filled back in. The rim is trimmed
+    so the sheet's edge and its shadow never become crops.
+    """
+    found = _sheet(image_bgr, _blurred_lab(image_bgr))
+    return found[0] if found else None
+
+
+def find_background(image_bgr: np.ndarray, min_diff: float = 18.0) -> Background:
+    """Measure the surface under the beans.
+
+    With a light sheet in view, the background colour and the noise level of
+    its texture (paper towel embossing, tray grain) come from the bare sheet,
+    and only the sheet is searched. Without one, the background is the median
+    of the photo's border, as for a tray that fills the frame.
+    """
+    lab = _blurred_lab(image_bgr)
+    h, w = lab.shape[:2]
+    found = _sheet(image_bgr, lab)
+    if found is not None:
+        sheet, bare = found
+        pixels = lab[bare > 0]
+        colour = np.median(pixels, axis=0)
+        spread = np.linalg.norm(pixels - colour, axis=1)
+        # Texture on the bare sheet sets the floor; a pale bean still differs by far more than this.
+        # The 95th percentile ignores the few pale, smooth beans that pass as bare sheet.
+        threshold = float(np.clip(np.percentile(spread, 95) + 8, min_diff, 40))
+        return Background(sheet, colour, threshold, True, True)
+    b = max(2, min(h, w) // 50)
     border = np.concatenate(
         [lab[:b].reshape(-1, 3), lab[-b:].reshape(-1, 3), lab[:, :b].reshape(-1, 3), lab[:, -b:].reshape(-1, 3)]
     )
-    background = np.median(border, axis=0)
-    diff = np.linalg.norm(lab - background, axis=2)
-    mask = (diff > min_diff).astype(np.uint8) * 255
+    colour = np.median(border, axis=0)
+    gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
+    otsu, _ = cv2.threshold(cv2.GaussianBlur(gray, (5, 5), 0), 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    border_gray = np.median(np.concatenate((gray[0], gray[-1], gray[:, 0], gray[:, -1])))
+    return Background(np.full((h, w), 255, np.uint8), colour, min_diff, False, bool(border_gray > otsu))
+
+
+def foreground_mask(image_bgr: np.ndarray, min_diff: float = 18.0, background: Background | None = None) -> np.ndarray:
+    """Mark every pixel on the tray whose colour differs clearly from the tray.
+
+    Distance is measured in Lab space. A global Otsu threshold is not used on
+    purpose: with very dark and very pale beans in one photo it splits dark
+    from everything else and loses the pale (immature) beans.
+    """
+    bg = background or find_background(image_bgr, min_diff)
+    diff = np.linalg.norm(_blurred_lab(image_bgr) - bg.colour, axis=2)
+    mask = ((diff > bg.threshold) & (bg.region > 0)).astype(np.uint8) * 255
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel, iterations=1)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=2)
-    return mask
+    return cv2.bitwise_and(mask, bg.region)
 
 
 def split_touching(mask: np.ndarray, min_distance_ratio: float = 0.5) -> np.ndarray:
@@ -108,14 +231,15 @@ def label_beans(mask: np.ndarray, min_area: float, max_area: float) -> np.ndarra
     return labels
 
 
-def _pile_regions(image, oversized, min_area, max_area):
+def _pile_regions(image, oversized, min_area, max_area, background: Background):
     """Yield local masks for visible surfaces within an oversized foreground region."""
+    if not background.light:
+        return
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-    threshold, dark = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
-    border = np.concatenate((blurred[0], blurred[-1], blurred[:, 0], blurred[:, -1]))
-    if np.median(border) <= threshold:
-        return
+    inside = background.region > 0
+    threshold, _ = cv2.threshold(blurred[inside].reshape(-1, 1), 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+    dark = ((blurred <= threshold) & inside).astype(np.uint8) * 255
     # Keep the silhouette, including pale beans surrounded by darker neighbours.
     dark = cv2.morphologyEx(dark, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
     contours, _ = cv2.findContours(dark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -172,17 +296,73 @@ def _pile_regions(image, oversized, min_area, max_area):
             yield left, top, region
 
 
+def typical_bean_area(mask: np.ndarray, min_area: float, max_area: float) -> float | None:
+    """Median area of the lone, convex blobs in a mask, or None with fewer than three of them."""
+    n, components, stats, _ = cv2.connectedComponentsWithStats(mask)
+    areas = []
+    for i in range(1, n):
+        x, y, w, h, area = stats[i]
+        if not min_area <= area <= max_area:
+            continue
+        blob = (components[y : y + h, x : x + w] == i).astype(np.uint8)
+        contours, _ = cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        hull = cv2.contourArea(cv2.convexHull(max(contours, key=cv2.contourArea)))
+        if hull and area / hull >= SOLID_BEAN and max(w, h) <= 3 * min(w, h):
+            areas.append(area)
+    return float(np.median(areas)) if len(areas) >= 3 else None
+
+
+def bean_size_limits(mask: np.ndarray, min_area: float, max_area: float) -> tuple[float, float]:
+    """Narrow the fixed size limits to this photo's beans when enough lone beans show their size.
+
+    A limit tied to the photo's size lets a clump of a dozen beans pass as one
+    bean in a wide shot. Beans in one delivery vary in size by well under 2.5x.
+    """
+    typical = typical_bean_area(mask, min_area, max_area)
+    if typical is None:
+        return min_area, max_area
+    return max(min_area, 0.3 * typical), min(max_area, 2.5 * typical)
+
+
+def size_limits(
+    mask: np.ndarray, background: Background, min_area_frac: float = 0.0005, max_area_frac: float = 0.05
+) -> tuple[float, float, float]:
+    """(min_area, max_area, pile_min): area limits for one bean in this photo, in pixels.
+
+    The default limits are shares of the whole photo, which suits a tray that
+    fills the frame. When the sheet is only part of a wider scene, one bean is
+    capped by the sheet's size instead, and the pile pass looks for smaller
+    surfaces so it can find beans inside a clump.
+    """
+    h, w = mask.shape[:2]
+    min_area, max_area = min_area_frac * h * w, max_area_frac * h * w
+    pile_min = None
+    sheet_area = cv2.countNonZero(background.region)
+    if background.sheet and sheet_area < 0.9 * h * w:
+        max_area = min(max_area, SHEET_BEAN_MAX_FRAC * sheet_area)
+        min_area = min(min_area, max_area / 12)
+        pile_min = max_area / 25
+    min_area, max_area = bean_size_limits(mask, min_area, max_area)
+    return min_area, max_area, pile_min if pile_min is not None else min_area
+
+
 def find_beans(
     image_bgr: np.ndarray,
     min_area_frac: float = 0.0005,
     max_area_frac: float = 0.05,
     pad: int = 6,
     split: bool = True,
+    background: Background | None = None,
 ) -> list[BeanCrop]:
-    """Return one crop per bean, ordered top-to-bottom then left-to-right."""
+    """Return one crop per bean, ordered top-to-bottom then left-to-right.
+
+    Objects cut by the edge of the photo are skipped: they are partial beans
+    or, more often, part of the table, a bag or a hand around the tray.
+    """
     h, w = image_bgr.shape[:2]
-    mask = foreground_mask(image_bgr)
-    min_area, max_area = min_area_frac * h * w, max_area_frac * h * w
+    background = background or find_background(image_bgr)
+    mask = foreground_mask(image_bgr, background=background)
+    min_area, max_area, pile_min = size_limits(mask, background, min_area_frac, max_area_frac)
     if split:
         labels = label_beans(mask, min_area, max_area)
     else:
@@ -192,6 +372,8 @@ def find_beans(
 
     def add_crop(left, top, region):
         x, y, bw, bh = cv2.boundingRect(region)
+        if left + x == 0 or top + y == 0 or left + x + bw >= w or top + y + bh >= h:
+            return
         x0, y0 = max(left + x - pad, 0), max(top + y - pad, 0)
         x1, y1 = min(left + x + bw + pad, w), min(top + y + bh + pad, h)
         crop_mask = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
@@ -210,11 +392,20 @@ def find_beans(
         elif split and area > max_area:
             cv2.bitwise_or(oversized, region, dst=oversized)
     if cv2.countNonZero(oversized):
-        for left, top, region in _pile_regions(image_bgr, oversized, min_area, max_area):
+        for left, top, region in _pile_regions(image_bgr, oversized, pile_min, max_area, background):
             add_crop(left, top, region)
 
     found.sort(key=lambda f: f[0])
     return [BeanCrop(i, bbox, area, crop, m) for i, (_, bbox, area, crop, m) in enumerate(found)]
+
+
+def _touching_share(mask: np.ndarray, max_area: float) -> float:
+    total = cv2.countNonZero(mask)
+    if not total:
+        return 0.0
+    labels = split_touching(mask)
+    areas = np.bincount(labels[labels > 0].ravel())[1:]
+    return float(areas[areas > max_area].sum() / total)
 
 
 def touching_fraction(image_bgr: np.ndarray, max_area_frac: float = 0.05) -> float:
@@ -223,14 +414,77 @@ def touching_fraction(image_bgr: np.ndarray, max_area_frac: float = 0.05) -> flo
     Beans in such clumps touch or overlap, so their crops can be partial,
     hold two beans or be missed. Intake warns the inspector above a threshold.
     """
-    mask = foreground_mask(image_bgr)
-    total = cv2.countNonZero(mask)
-    if not total:
-        return 0.0
-    labels = split_touching(mask)
-    areas = np.bincount(labels[labels > 0].ravel())[1:]
-    limit = max_area_frac * mask.shape[0] * mask.shape[1]
-    return float(areas[areas > limit].sum() / total)
+    background = find_background(image_bgr)
+    mask = foreground_mask(image_bgr, background=background)
+    _, max_area, _ = size_limits(mask, background, max_area_frac=max_area_frac)
+    return _touching_share(mask, max_area)
+
+
+RETAKE_TOUCHING = 0.5  # above this share of touching bean area, crops and model calls are unreliable
+RETAKE_FOUND_SHARE = 0.6  # fewer crops than this share of the estimated bean count means many were missed
+RETAKE_MIN_ESTIMATE = 10  # do not judge "too few crops" on very small samples
+
+RETAKE_REASONS = {
+    "no_sheet": "No plain, light sheet was found under the beans.",
+    "no_beans": "No beans were found on the sheet.",
+    "few_crops": "Far fewer beans were cropped than appear to be on the sheet.",
+    "touching": "Most beans touch or lie on top of each other.",
+}
+
+
+@dataclass(frozen=True)
+class TrayCheck:
+    """Whether a tray photo is good enough for the bean model's calls to mean anything."""
+
+    sheet: bool  # a light sheet was found and only it was searched
+    found: int  # crops the cropper produced
+    estimated: int | None  # rough bean count from the bean area on the sheet
+    touching: float  # share of bean area in clumps
+    problems: tuple[str, ...]  # keys of RETAKE_REASONS, empty when the photo is usable
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+    def as_dict(self) -> dict:
+        return {
+            "ok": self.ok,
+            "sheet": self.sheet,
+            "found": self.found,
+            "estimated": self.estimated,
+            "touching": round(self.touching, 4),
+            "problems": list(self.problems),
+        }
+
+
+def check_tray(
+    image_bgr: np.ndarray, beans: list[BeanCrop] | None = None, background: Background | None = None
+) -> TrayCheck:
+    """Judge a tray photo before the bean model runs on its crops.
+
+    The model only sees crops, so a photo where the cropper failed gives
+    confident-looking calls on table edges, bag corners or clumps of beans.
+    """
+    background = background or find_background(image_bgr)
+    mask = foreground_mask(image_bgr, background=background)
+    if beans is None:
+        beans = find_beans(image_bgr, background=background)
+    _, max_area, _ = size_limits(mask, background)
+    touching = _touching_share(mask, max_area)
+    estimated = None
+    if len(beans) >= 3:
+        typical = float(np.median([b.area_px for b in beans]))
+        estimated = round(cv2.countNonZero(mask) / typical) if typical else None
+    problems = []
+    if not background.sheet and not background.light:
+        problems.append("no_sheet")
+    if not beans:
+        problems.append("no_beans")
+    elif estimated and estimated >= RETAKE_MIN_ESTIMATE and len(beans) < RETAKE_FOUND_SHARE * estimated:
+        problems.append("few_crops")
+    if touching >= RETAKE_TOUCHING:
+        problems.append("touching")
+    return TrayCheck(background.sheet, len(beans), estimated, touching, tuple(problems))
 
 
 def extend_background(image_bgr: np.ndarray) -> np.ndarray:

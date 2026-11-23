@@ -113,3 +113,78 @@ def test_touching_fraction_separates_piles_from_spread_trays():
     for x, y in [(58 + 29 * col, 65 + 23 * row) for row in range(5) for col in range(6)]:
         pile[((xx - x) / 18) ** 2 + ((yy - y) / 15) ** 2 <= 1] = (60, 80, 100)
     assert touching_fraction(pile) > 0.8
+
+
+def _table_scene(beans=(), pile=False):
+    """A phone-style photo: a light sheet on a dark wooden table, a bag of beans over one corner,
+    and a dark strip along the top edge, as in the Kandy02 tray that produced one crop of table."""
+    import cv2
+
+    rng = np.random.default_rng(3)
+    image = np.zeros((600, 800, 3), np.uint8)
+    for y in range(600):  # wood grain
+        image[y] = (30 + 12 * np.sin(y / 9), 45 + 12 * np.sin(y / 9), 70 + 14 * np.sin(y / 9))
+    image[:40, 500:] = (25, 60, 110)  # a lighter board cut by the photo's edge
+    sheet = (180, 120, 700, 560)  # x0, y0, x1, y1
+    image[sheet[1] : sheet[3], sheet[0] : sheet[2]] = (236, 238, 240)
+    bag = image[60:240, 60:300]  # clear bag full of beans over the sheet's corner
+    bag[:] = (205, 210, 212)
+    for _ in range(160):
+        cx, cy = int(rng.integers(0, 240)), int(rng.integers(0, 180))
+        cv2.ellipse(bag, (cx, cy), (11, 8), int(rng.integers(0, 180)), 0, 360, (90, 140, 160), -1)
+    if pile:
+        for row in range(8):
+            for col in range(10):
+                cv2.ellipse(image, (300 + 22 * col, 250 + 17 * row), (13, 10), 0, 0, 360, (80, 125, 150), -1)
+    for x, y in beans:
+        cv2.ellipse(image, (x, y), (14, 10), 30, 0, 360, (95, 150, 160), -1)
+        cv2.line(image, (x - 6, y - 3), (x + 6, y + 3), (50, 80, 90), 2)
+    return image, sheet
+
+
+SPREAD = [(260 + 60 * (i % 7), 300 + 55 * (i // 7)) for i in range(21)]
+
+
+def test_sheet_on_a_table_crops_only_the_beans_on_the_sheet():
+    from beantrace.segment import check_tray, find_background
+
+    image, (x0, y0, x1, y1) = _table_scene(SPREAD)
+    background = find_background(image)
+    assert background.sheet
+    beans = find_beans(image)
+    assert len(beans) == len(SPREAD)
+    for bean in beans:  # nothing from the table, the photo's edge or the bag
+        x, y, w, h = bean.bbox
+        assert x0 <= x and x + w <= x1 and y0 <= y and y + h <= y1
+        assert not (x < 300 and y < 240)
+    check = check_tray(image, beans)
+    assert check.ok and check.sheet and check.problems == ()
+
+
+def test_pile_on_a_sheet_fails_the_photo_check():
+    from beantrace.segment import check_tray
+
+    image, _ = _table_scene(pile=True)
+    check = check_tray(image)
+    assert not check.ok and "touching" in check.problems
+
+
+def test_no_light_sheet_fails_the_photo_check():
+    import cv2
+
+    from beantrace.segment import check_tray
+
+    image = np.full((400, 500, 3), (30, 40, 55), np.uint8)
+    for c in [(100, 100), (300, 100), (100, 280), (300, 280)]:
+        cv2.ellipse(image, c, (28, 38), 0, 0, 360, (95, 150, 160), -1)
+    assert "no_sheet" in check_tray(image).problems
+
+
+def test_clean_light_tray_passes_the_photo_check():
+    import random
+
+    from beantrace.segment import check_tray
+
+    img, centres = make_photo(["normal", "full_black", "immature"] * 8, random.Random(4))
+    check = check_tray(img)
+    assert check.ok and check.found == len(centres)

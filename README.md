@@ -19,6 +19,14 @@ beantrace-intake
 
 Open **http://127.0.0.1:8765**. Enter a delivery lot ID, take or select a tray photo, check the numbered crops, record missed beans and save. Open the lot’s QR image to print its label. Scanning it opens the same lot and its inspection history. A draft can be reopened from that history. Saved reviews retain the original image bytes, model suggestions, reviewed labels, missed count and the roaster’s note.
 
+### Photo check and tray stage
+
+The cropper first looks for the plain, light sheet the beans lie on and searches only that sheet, so the table, a sample bag over the corner or the photo's edge never become crops. It takes the sheet's colour and texture (paper towel embossing, tray grain) from the bare sheet around the beans.
+
+Before any model runs, intake checks the photo. It asks for a retake, and runs no model, when there is no light sheet, no beans, far fewer crops than beans on the sheet, or most beans touching. The inspector can still label the crops by hand. The check is stored with each inspection (`tray_check` in the hosted manifest and the local database).
+
+The inspector also says whether the tray is green or roasted (or "not sure"). The bean model then only chooses among that stage's classes, so a green bean can no longer be called "roasted fragment".
+
 Intake starts in manual labelling mode. For suggestions, install `pip install -e ".[train]"` and start with `beantrace-intake --checkpoint runs/cnn/label_mobilenetv3_large_100/best.pt`. Use a trusted, locally trained defect checkpoint. The model version travels with each inspection.
 
 To show advisory grades from a USK-Coffee model next to each crop, add `--grade-checkpoint BeanTrace/models/grade-…/grade_mobilenetv3_large_100/best.pt` (copied from Drive). The review page then shows the grade call and confidence for every crop, a tray tally, and a red border on crops called `defect`. Grades never pre-select a label. The reviewer still picks one of the defect labels, so the reviewed labels stay independent of the grade model. Grade calls and the grade model version are stored with the inspection and exported as `grade`, `grade_p` and `grade_model` columns for comparison with the reviewed labels. Databases created before this change are upgraded in place when intake starts.

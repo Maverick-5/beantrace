@@ -19,8 +19,8 @@ from flask import Flask, Response, abort, g, redirect, render_template, request,
 from . import accounts
 from .classes import CLASS_NAMES
 from .grade import grade_sample, model_summary, review_crops
-from .intake import CHOICES, jpeg, now, read_tray
-from .segment import find_beans, square_pad, touching_fraction
+from .intake import CHOICES, analyse_tray, form_stage, jpeg, now, read_tray, review_context
+from .segment import RETAKE_REASONS, square_pad
 
 ID = re.compile(r"[a-f0-9]{32}")
 CHUNK = 1024 * 1024
@@ -61,18 +61,18 @@ class PrivateBlobs:
             self.sdk.delete_blob(keys[start : start + 1000])
 
 
-def photo_archive(raw, predictor=None, grader=None):
+def photo_archive(raw, predictor=None, grader=None, stage=None):
     image = read_tray(io.BytesIO(raw))
-    beans = find_beans(image)
-    suggestions = predictor(beans) if predictor else [None] * len(beans)
-    grades = grader(beans) if grader else [(None, None)] * len(beans)
+    beans, check, suggestions, grades = analyse_tray(image, predictor, grader, stage)
     overview = image.copy()
     stream = io.BytesIO()
     manifest = {
         "created": now(),
         "model": predictor.version if predictor else None,
         "grade_model": grader.version if grader else None,
-        "touching": touching_fraction(image),
+        "touching": check.touching,
+        "stage": stage,
+        "tray_check": check.as_dict(),
         "crops": [],
         "size": len(raw),
         "sha256": hashlib.sha256(raw).hexdigest(),
@@ -216,7 +216,7 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
             if not 1 <= len(hashes) <= MAX_PHOTO // CHUNK or any(not re.fullmatch(r"[a-f0-9]{64}", h) for h in hashes):
                 abort(400, "Enable JavaScript and choose a JPEG, PNG or WebP photo up to 16 MiB.")
             raw = b"".join(require(f"parts/{lot_id}/{tray}/{i}-{h}") for i, h in enumerate(hashes))
-            data = photo_archive(raw, predictor, grader)
+            data = photo_archive(raw, predictor, grader, form_stage(request.form.get("stage")))
             # Only publish the tray after its complete, content-addressed original and timestamp exist.
             # Concurrent submissions with the same form ID must refer to the first accepted original.
             spec = json.dumps(hashes).encode()
@@ -262,11 +262,12 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
         decision = json.loads(saved) if saved else {}
         labels = decision.get("labels", [])
         lot_id = record_id.split(".")[0]
-        r = {**m, **decision, "lot": lot_id, "name": lot_name(lot_id), "id": record_id}
+        r = review_context({**m, **decision, "lot": lot_id, "name": lot_name(lot_id), "id": record_id})
         crops = review_crops({**c, "reviewed": labels[c["idx"]] if saved else None} for c in m["crops"])
         return render_template(
             "review.html",
             r=r,
+            retake_reasons=RETAKE_REASONS,
             crops=crops,
             choices=CHOICES,
             counts=grade_sample(x for x in labels if x in CLASS_NAMES),
