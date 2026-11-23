@@ -187,3 +187,24 @@ def test_train_only_dataset_holds_out_test_and_isolates_beans(tmp_path):
     assert len(isolated["train"]) == 2 * 57 and len(isolated["test"]) == 12  # train gets shadow and no-shadow crops
     crop = Image.open(isolated["test"][0].path)
     assert crop.size == (224, 224) and crop.getpixel((2, 2)) == (255, 255, 255)
+
+
+def test_phone_augmentation_keeps_size_and_changes_pixels():
+    pytest.importorskip("torch")
+    from beantrace.train import PhoneCapture, build_transforms
+
+    bean = Image.fromarray(np.full((96, 96, 3), (120, 90, 60), np.uint8))
+    capture = PhoneCapture(p=1.0, seed=0)
+    shots = [capture(bean) for _ in range(8)]
+    assert all(s.size == bean.size and s.mode == "RGB" for s in shots)
+    assert any(not np.array_equal(np.asarray(s), np.asarray(bean)) for s in shots)
+    assert PhoneCapture(p=0.0)(bean) is bean
+    # DataLoader workers on macOS pickle the transforms
+    import pickle
+
+    assert pickle.loads(pickle.dumps(PhoneCapture()))(bean).size == bean.size
+
+    train_tf, _ = build_transforms(64, "phone")
+    assert tuple(train_tf(bean).shape) == (3, 64, 64)
+    with pytest.raises(ValueError, match="Unknown augment"):
+        build_transforms(64, "heavy")

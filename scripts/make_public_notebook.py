@@ -113,7 +113,7 @@ plt.tight_layout()
         "markdown",
         """
 ## Train and save to Drive
-MobileNetV3 is the default. It fits the phone use case and trains in a few minutes on a T4. Set `MODEL = "efficientnet_b0"` for a comparison run. The best epoch on validation macro F1 is kept and then scored once on the test split. The run directory under `BeanTrace/models` holds `best.pt`, `config.json`, `dataset.json`, `history.json` and the val and test metrics.
+The bean check uses ConvNeXt-Nano with phone-photo augmentation (JPEG, blur, noise, lighting, distance), the model that runs live. The roast and grade models default to MobileNetV3, which trains in a few minutes on a T4. The best epoch on validation macro F1 is kept and then scored once on the test split. The run directory under `BeanTrace/models` holds `best.pt`, `config.json`, `dataset.json`, `history.json` and the val and test metrics.
 """,
     ),
     (
@@ -123,12 +123,16 @@ from datetime import datetime, timezone
 
 from beantrace.train import TrainConfig
 
-MODEL = "mobilenetv3_large_100"  # or "efficientnet_b0"
-EPOCHS = 15
+if DATASET == "bean":  # matches configs/bean.yaml, the live model
+    MODEL, EPOCHS, LR, AUGMENT = "convnext_nano.in12k_ft_in1k", 18, 1e-4, "phone"
+else:
+    MODEL, EPOCHS, LR, AUGMENT = "mobilenetv3_large_100", 15, 3e-4, "basic"
 
 run_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
 run_root = root / "models" / f"{DATASET}-{run_id}"
-cfg = TrainConfig(model=MODEL, epochs=EPOCHS, batch_size=32, num_workers=2, out_dir=str(run_root))
+cfg = TrainConfig(
+    model=MODEL, epochs=EPOCHS, lr=LR, augment=AUGMENT, batch_size=32, num_workers=2, out_dir=str(run_root)
+)
 results = public.train_public(DATASET, data_dir, cfg, roasted_dir=roasted_dir)
 run_dir = run_root / f"{DATASET}_{MODEL}"
 print("Saved to", run_dir)

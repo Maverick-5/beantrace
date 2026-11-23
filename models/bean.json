@@ -13,7 +13,7 @@
     "roasted_insect_mold"
   ],
   "image_size": 224,
-  "model": "mobilenetv3_large_100",
-  "version": "mobilenetv3_large_100 / c4d41949f910",
-  "source_checkpoint": "dd00c0cf3e76e664a95c937f6090cb60727a2db382766c3a7e0938e2ea0bd4af"
+  "model": "convnext_nano.in12k_ft_in1k",
+  "version": "convnext_nano.in12k_ft_in1k / 129b42262bf2",
+  "source_checkpoint": "c8be869c2c4d8e9dcad219c5e8846c6494ffd5855b1ed33e8f248b8858834bc8"
 }

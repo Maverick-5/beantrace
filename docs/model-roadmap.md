@@ -6,10 +6,10 @@ This plan covers every dataset in [datasets.md](datasets.md). It says what each 
 
 | Model | File | Classes | Trained on | Result |
 | --- | --- | --- | --- | --- |
-| Bean check (green and roasted) | `models/bean.onnx` | green premium, peaberry, longberry, defect; roasted normal, quaker, fragment, under-roasted, burnt, insect or mould | USK-Coffee Kaggle subset (1,211) and Roasted Coffee Defect Dataset (2,786) | 96.0 % on 600 held-out beans; green vs roasted never confused |
+| Bean check (green and roasted) | `models/bean.onnx` | green premium, peaberry, longberry, defect; roasted normal, quaker, fragment, under-roasted, burnt, insect or mould | USK-Coffee Kaggle subset (1,211) and Roasted Coffee Defect Dataset (2,786) | ConvNeXt-Nano: 95.0 % on 600 held-out beans; 92.7 % good-vs-defect on phone-like tray photos (MobileNetV3 was 62 %) |
 | SCA defect model (`beantrace-train`) | none yet | the nine BeanTrace defect labels | needs partner-labelled lots | not trained |
 
-Both apps crop each bean with the intake cropper, run the bean check through OpenCV (no PyTorch on Vercel) and show good, defect or unsure. The hosted app's function budget sets a practical limit of three or four models of this size (about 17 MB each) next to OpenCV.
+Both apps crop each bean with the intake cropper, run the bean check through OpenCV (no PyTorch on Vercel) and show good, defect or unsure. The bean check is about 60 MB. The hosted app's function budget leaves room for roughly one more model of that size, or several MobileNetV3-sized ones (about 17 MB), next to OpenCV.
 
 ## Chain stages and the datasets that serve them
 

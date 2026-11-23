@@ -16,3 +16,4 @@ runs/
 build/
 dist/
 !models/bean.onnx
+.claude/

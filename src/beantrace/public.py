@@ -420,6 +420,9 @@ def main(argv: list[str] | None = None) -> None:
     t.add_argument("--config", type=Path, default=None)
     t.add_argument("--model")
     t.add_argument("--epochs", type=int)
+    t.add_argument(
+        "--augment", choices=["basic", "phone"], help="phone: also train on phone-like JPEG, blur, noise and lighting"
+    )
     t.add_argument("--out-dir", default="runs/public")
     t.add_argument("--no-pretrained", action="store_true")
     e = sub.add_parser("export", help="Export a checkpoint to ONNX for the hosted app")
@@ -437,6 +440,7 @@ def main(argv: list[str] | None = None) -> None:
             a.config,
             model=a.model,
             epochs=a.epochs,
+            augment=a.augment,
             out_dir=a.out_dir,
             pretrained=False if a.no_pretrained else None,
         )
