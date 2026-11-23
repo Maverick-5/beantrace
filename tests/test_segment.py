@@ -188,3 +188,20 @@ def test_clean_light_tray_passes_the_photo_check():
     img, centres = make_photo(["normal", "full_black", "immature"] * 8, random.Random(4))
     check = check_tray(img)
     assert check.ok and check.found == len(centres)
+
+
+def test_pile_that_splits_the_sheet_and_reaches_the_photo_edge_is_still_on_the_sheet():
+    # Close-up phone photo: the sheet fills the frame, the pile runs off its left edge and
+    # cuts the sheet into a top and a bottom piece; the top piece is in shade.
+    import cv2
+
+    image = np.full((500, 640, 3), 236, np.uint8)
+    image[:200] = (214, 216, 218)
+    centres = [(14 + 30 * col, 190 + 26 * row) for row in range(5) for col in range(14)]
+    for x, y in centres:
+        cv2.ellipse(image, (x, y), (14, 10), 20, 0, 360, (90, 140, 160), -1)
+    beans = find_beans(image)
+    assert len(beans) >= 0.6 * len(centres)
+    for bean in beans:  # beans, not patches of sheet or shade
+        lab = cv2.cvtColor(bean.image, cv2.COLOR_BGR2LAB)[bean.mask > 0].astype(float)
+        assert np.hypot(lab[:, 1].mean() - 128, lab[:, 2].mean() - 128) > 6

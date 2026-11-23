@@ -27,7 +27,11 @@ SHEET_MIN_FRAC = 0.15  # a sheet smaller than this share of the photo is not tru
 SHEET_MAX_CHROMA = 22.0  # paper, card and trays are near-neutral; green and roasted beans are not
 SHEET_MIN_L = 120.0  # OpenCV 8-bit Lab lightness; the sheet must be clearly light
 SHEET_BEAN_MAX_FRAC = 0.005  # largest share of a sheet one bean can cover; a bean on A5 card is ~0.25%
+SHEET_PIECE_FRAC = 0.03  # smaller light pieces (labels, glare) are not part of the sheet
+NOTCH_RIM_SHARE = 0.25  # share of a hole's core on the rim above which it is a notch, not a pile
 SHEET_MAX_TEXTURE = 17.0  # local lightness std; paper towel embossing ~8-12, a bag of beans ~20-26
+PALE_L = 150.0  # a crop this light ...
+PALE_MAX_CHROMA = 6.0  # ... and this colourless is sheet, not bean
 
 
 @dataclass(frozen=True)
@@ -70,7 +74,11 @@ def _enclosed(component: np.ndarray) -> np.ndarray:
     open_holes = np.isin(labels, touching_rim[touching_rim > 0]).astype(np.uint8) * 255
     if cv2.countNonZero(open_holes):
         n, labels = cv2.connectedComponents(cv2.erode(open_holes, thin))
-        inner = np.setdiff1d(np.arange(1, n), labels[rim > 0])
+        # A notch's core lies along the outline; a pile that merely reaches the photo's edge
+        # (or the sheet's) touches the rim with a small part of its core only.
+        on_rim = np.bincount(labels[rim > 0].ravel(), minlength=n)
+        size = np.bincount(labels.ravel(), minlength=n)
+        inner = [i for i in range(1, n) if on_rim[i] <= NOTCH_RIM_SHARE * size[i]]
         cores = np.isin(labels, inner).astype(np.uint8) * 255
         # Grow the kept cores back, a little past the thinning, but never beyond the holes.
         keep |= cv2.bitwise_and(cv2.dilate(cores, thin, iterations=2), open_holes)
@@ -96,10 +104,12 @@ def _sheet(image_bgr: np.ndarray, lab: np.ndarray) -> tuple[np.ndarray, np.ndarr
     n, labels, stats, _ = cv2.connectedComponentsWithStats(light)
     if n < 2:
         return None
-    largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-    if stats[largest, cv2.CC_STAT_AREA] < SHEET_MIN_FRAC * h * w:
+    # A pile and a bag can cut one sheet into several light pieces; keep every large piece.
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    if areas.max() < SHEET_MIN_FRAC * h * w:
         return None
-    component = (labels == largest).astype(np.uint8) * 255
+    pieces = 1 + np.flatnonzero(areas >= SHEET_PIECE_FRAC * h * w)
+    component = np.isin(labels, pieces).astype(np.uint8) * 255
     sheet = cv2.bitwise_or(component, _enclosed(component))
     e = max(3, min(h, w) // 100) | 1
     trim = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (e, e))
@@ -296,6 +306,18 @@ def _pile_regions(image, oversized, min_area, max_area, background: Background):
             yield left, top, region
 
 
+def _bean_coloured(crop_bgr: np.ndarray, mask: np.ndarray) -> bool:
+    """False for a pale, colourless patch: a shadow or fold of the sheet, not a bean.
+
+    Green and roasted beans are clearly coloured or, when black, dark.
+    """
+    lab = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)[mask > 0]
+    if not len(lab):
+        return False
+    lightness, a, b = lab.mean(axis=0)
+    return not (lightness > PALE_L and np.hypot(a - 128, b - 128) < PALE_MAX_CHROMA)
+
+
 def typical_bean_area(mask: np.ndarray, min_area: float, max_area: float) -> float | None:
     """Median area of the lone, convex blobs in a mask, or None with fewer than three of them."""
     n, components, stats, _ = cv2.connectedComponentsWithStats(mask)
@@ -380,6 +402,8 @@ def find_beans(
         dx, dy = left + x - x0, top + y - y0
         crop_mask[dy : dy + bh, dx : dx + bw] = region[y : y + bh, x : x + bw]
         crop = image_bgr[y0:y1, x0:x1].copy()
+        if not _bean_coloured(crop, crop_mask):
+            return
         crop[crop_mask == 0] = 255
         found.append(((y0 // 20, x0), (x0, y0, x1 - x0, y1 - y0), cv2.countNonZero(crop_mask), crop, crop_mask))
 
