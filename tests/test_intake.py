@@ -48,7 +48,7 @@ def test_qr_intake_and_corrections_survive_restart(tmp_path):
     csrf, lot = open_lot(client)
     qr_png = client.get(lot + "/qr.png").data
     assert decode_qr(qr_png) == "http://localhost" + lot
-    upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex}
+    upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "area": "harvest"}
     photo = encoded_photo()
     draft = client.post(lot + "/photos", data={**upload, "photo": (io.BytesIO(photo), "tray.png")}).location
     assert client.post(lot + "/photos", data=upload).location == draft
@@ -59,7 +59,7 @@ def test_qr_intake_and_corrections_survive_restart(tmp_path):
     assert client.post(draft, data=form).status_code == 303
     client.post(draft, data={**form, "bean_0": "normal"})
     reopened = create_app(path).test_client()
-    assert draft in reopened.get(lot).text
+    assert draft in reopened.get(lot + "?area=harvest").text
     saved = reopened.get(draft).text
     assert "1 of 1 classified bean flagged" in saved and "Check next delivery" in saved
     assert "1 rejected crop" in saved and "1 missed bean" in saved
@@ -78,7 +78,7 @@ def test_qr_intake_and_corrections_survive_restart(tmp_path):
 def test_manual_intake_and_unreadable_upload(tmp_path):
     client = create_app(tmp_path / "intake.db").test_client()
     csrf, lot = open_lot(client)
-    form = {"csrf": csrf, "upload_id": uuid.uuid4().hex}
+    form = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "area": "harvest"}
     bad = client.post(lot + "/photos", data={**form, "photo": (io.BytesIO(b"x"), "tray.jpg")})
     assert bad.status_code == 400
     draft = client.post(lot + "/photos", data={**form, "photo": (io.BytesIO(encoded_photo()), "tray.png")}).location
@@ -100,7 +100,8 @@ class Grader:
     def __init__(self, calls=(("defect", 0.91), ("premium", 0.93))):
         self.calls = list(calls)
 
-    def __call__(self, beans):
+    def __call__(self, beans, area=None):
+        self.area = area
         return self.calls[: len(beans)]
 
 
@@ -114,7 +115,12 @@ def test_bean_model_calls_good_and_defect_and_marks_corrections(tmp_path):
     path = tmp_path / "intake.db"
     client = create_app(path, grader=Grader()).test_client()
     csrf, lot = open_lot(client)
-    upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "photo": (io.BytesIO(encoded_photo()), "tray.png")}
+    upload = {
+        "csrf": csrf,
+        "upload_id": uuid.uuid4().hex,
+        "area": "harvest",
+        "photo": (io.BytesIO(encoded_photo()), "tray.png"),
+    }
     draft = client.post(lot + "/photos", data=upload).location
     page = client.get(draft).text
     assert "Manual labelling · Bean model grade fixture" in page
@@ -130,16 +136,21 @@ def test_bean_model_calls_good_and_defect_and_marks_corrections(tmp_path):
     out = tmp_path / "dataset"
     export(path, out)
     rows = (out / "labels.csv").read_text().splitlines()
-    assert rows[0].endswith(",suggested,grade,grade_p")
+    assert rows[0].endswith(",suggested,grade,grade_p,area")
     assert [r.split(",")[1] for r in rows[1:]] == ["normal", "broken"]
-    assert rows[1].endswith(",,defect,0.91") and rows[2].endswith(",,premium,0.93")
-    assert (out / "trays.csv").read_text().splitlines()[1].endswith(",,grade fixture")
+    assert rows[1].endswith(",,defect,0.91,harvest") and rows[2].endswith(",,premium,0.93,harvest")
+    assert (out / "trays.csv").read_text().splitlines()[1].endswith(",,grade fixture,harvest")
 
 
 def test_low_confidence_calls_are_unsure_and_not_preselected(tmp_path):
     client = create_app(tmp_path / "intake.db", grader=Grader([("premium", 0.5), ("longberry", 0.7)])).test_client()
     csrf, lot = open_lot(client)
-    upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "photo": (io.BytesIO(encoded_photo()), "tray.png")}
+    upload = {
+        "csrf": csrf,
+        "upload_id": uuid.uuid4().hex,
+        "area": "harvest",
+        "photo": (io.BytesIO(encoded_photo()), "tray.png"),
+    }
     page = client.get(client.post(lot + "/photos", data=upload).location).text
     assert "Model: <b>unsure</b> · green · premium · 50%" in page and "crop grade-unsure" in page
     assert "Model: <b>good</b> · green · longberry · 70%" in page
@@ -160,7 +171,7 @@ def test_pilot_database_from_before_grades_still_opens(tmp_path):
         db.commit()
     out = tmp_path / "before-migration"
     export(path, out)  # read-only export of a database intake has not migrated yet
-    assert (out / "trays.csv").read_text().splitlines()[1] == "L,I,1,0,0,,"
+    assert (out / "trays.csv").read_text().splitlines()[1] == "L,I,1,0,0,,,"
     page = create_app(path).test_client().get("/inspections/I").text
     assert "0 of 1 classified bean flagged" in page and "Grade model" not in page
     with closing(sqlite3.connect(path)) as db:
@@ -186,7 +197,12 @@ def test_roasted_calls_name_the_defect_and_preselect_known_types(tmp_path):
     calls = [("roasted_quaker", 0.92), ("roasted_normal", 0.97)]
     client = create_app(tmp_path / "intake.db", grader=Grader(calls)).test_client()
     csrf, lot = open_lot(client)
-    upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "photo": (io.BytesIO(encoded_photo()), "tray.png")}
+    upload = {
+        "csrf": csrf,
+        "upload_id": uuid.uuid4().hex,
+        "area": "roast",
+        "photo": (io.BytesIO(encoded_photo()), "tray.png"),
+    }
     page = client.get(client.post(lot + "/photos", data=upload).location).text
     assert "Model check (roasted beans): 1 of 2 look defective" in page
     assert "Model: <b>defect</b> · roasted · quaker · 92%" in page
@@ -197,7 +213,12 @@ def test_admin_deletes_an_inspection_then_the_lot(tmp_path):
     path = tmp_path / "intake.db"
     client = create_app(path).test_client()
     csrf, lot = open_lot(client)
-    upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "photo": (io.BytesIO(encoded_photo()), "tray.png")}
+    upload = {
+        "csrf": csrf,
+        "upload_id": uuid.uuid4().hex,
+        "area": "harvest",
+        "photo": (io.BytesIO(encoded_photo()), "tray.png"),
+    }
     review = client.post(lot + "/photos", data=upload).location
     assert "Delete this inspection" in client.get(review).text
     confirm = client.get(review + "/delete").text
@@ -212,3 +233,93 @@ def test_admin_deletes_an_inspection_then_the_lot(tmp_path):
         assert db.execute("SELECT count(*) FROM crops").fetchone() == (0,)
         audit = [row[0] for row in db.execute("SELECT key FROM kv WHERE key LIKE 'deletions/%'")]
     assert len(audit) == 2
+
+
+def test_tray_area_reaches_the_bean_model_and_shows_on_the_review(tmp_path):
+    for area, name in (("harvest", "Harvesting"), ("roast", "Roasting")):
+        grader = Grader()
+        client = create_app(tmp_path / f"{area}.db", grader=grader).test_client()
+        csrf, lot = open_lot(client)
+        upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "area": area}
+        upload["photo"] = (io.BytesIO(encoded_photo()), "tray.png")
+        page = client.get(client.post(lot + "/photos", data=upload).location).text
+        assert grader.area == area and f"<p>{name} · " in page
+
+
+def test_failed_photo_check_skips_the_models(tmp_path):
+    grader = Grader()
+    client = create_app(tmp_path / "intake.db", grader=grader).test_client()
+    csrf, lot = open_lot(client)
+    dark = np.full((300, 400, 3), (30, 40, 55), np.uint8)
+    for c in [(100, 100), (300, 100), (200, 220)]:
+        cv2.ellipse(dark, c, (24, 32), 0, 0, 360, (95, 150, 160), -1)
+    photo = cv2.imencode(".png", dark)[1].tobytes()
+    upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "area": "harvest", "photo": (io.BytesIO(photo), "tray.png")}
+    page = client.get(client.post(lot + "/photos", data=upload).location).text
+    assert "Retake this photo" in page and "No plain, light sheet was found" in page
+    assert "Model check" not in page and not hasattr(grader, "area")
+    assert "got no model call" not in page  # the model never ran, so the area is not in question
+
+
+def options(page, idx):
+    select = re.search(rf'<select[^>]*name="bean_{idx}">(.*?)</select>', page, re.S)[1]
+    return set(re.findall(r'<option value="(\w+)"', select))
+
+
+def test_areas_keep_labels_history_and_suggestions_apart(tmp_path):
+    class Predictor:
+        version = "green defects"
+
+        def __call__(self, beans):
+            return ["immature", "quaker"][: len(beans)]
+
+    path = tmp_path / "intake.db"
+    client = create_app(path, Predictor()).test_client()
+    csrf, lot = open_lot(client)
+    chooser = client.get(lot).text
+    assert "Harvesting" in chooser and "Roasting" in chooser and 'name="photo"' not in chooser
+    assert "Picked cherries cannot be checked yet" in client.get(lot + "?area=harvest").text
+
+    def upload(**area):
+        form = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "photo": (io.BytesIO(encoded_photo()), "tray.png"), **area}
+        return client.post(lot + "/photos", data=form)
+
+    assert upload().status_code == 400 and upload(area="cellar").status_code == 400
+    green, roast = upload(area="harvest").location, upload(area="roast").location
+    green_page, roast_page = client.get(green).text, client.get(roast).text
+    assert "full_sour" in options(green_page, 0) and not {"quaker", "burnt"} & options(green_page, 0)
+    assert "quaker" in options(roast_page, 0) and not {"full_sour", "immature"} & options(roast_page, 0)
+    assert "Suggested immature" in green_page and "Suggested quaker" not in green_page
+    assert "Suggested" not in roast_page and "green defects" not in roast_page
+    wrong = {"csrf": csrf, "bean_0": "full_sour", "bean_1": "normal", "missed": 0}
+    assert client.post(roast, data=wrong).status_code == 400
+    assert client.post(green, data=wrong).status_code == 303
+    harvest_history, roast_history = client.get(lot + "?area=harvest").text, client.get(lot + "?area=roast").text
+    assert green in harvest_history and roast not in harvest_history
+    assert roast in roast_history and green not in roast_history
+
+
+def test_inspection_from_before_areas_stays_reachable_with_every_label(tmp_path):
+    path = tmp_path / "intake.db"
+    client = create_app(path).test_client()
+    csrf, lot = open_lot(client)
+    form = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "area": "roast"}
+    draft = client.post(lot + "/photos", data={**form, "photo": (io.BytesIO(encoded_photo()), "t.png")}).location
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("UPDATE inspections SET area=NULL")
+        db.commit()
+    assert draft in client.get(lot).text and draft not in client.get(lot + "?area=roast").text
+    assert {"quaker", "full_sour"} <= options(client.get(draft).text, 0)
+    labels = {"csrf": csrf, "bean_0": "quaker", "bean_1": "full_sour", "missed": 0}
+    assert client.post(draft, data=labels).status_code == 303
+
+
+def test_crops_without_a_call_warn_about_the_other_area(tmp_path):
+    grader = Grader([(None, None), ("premium", 0.9)])
+    client = create_app(tmp_path / "intake.db", grader=grader).test_client()
+    csrf, lot = open_lot(client)
+    form = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "area": "harvest"}
+    draft = client.post(lot + "/photos", data={**form, "photo": (io.BytesIO(encoded_photo()), "t.png")}).location
+    page = client.get(draft).text
+    assert "1 of 2 crops got no model call" in page and "look more like roasted beans" in page
+    assert selected(page, 0) is None and selected(page, 1) == "normal"

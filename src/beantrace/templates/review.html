@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Inspection · {{ r.name }}{% endblock %}
 {% block body %}
-<a class="back" href="{{ url_for('lot', lot_id=r.lot) }}">Lot {{ r.name }}</a>
+<a class="back" href="{{ url_for('lot', lot_id=r.lot, area=r.area) }}">Lot {{ r.name }}{% if area_name %} · {{ area_name }}{% endif %}</a>
 {% set editable = can_inspect and not r.saved %}
 <h1>{{ 'Saved inspection' if r.saved else ('Review the tray' if editable else 'Awaiting review') }}</h1>
-<p>{{ r.created[:10] }} · {{ r.created[11:19] }} UTC{% if r.model %} · Model {{ r.model }}{% else %} · Manual labelling{% endif %}{% if r.grade_model %} · Bean model {{ r.grade_model }}{% endif %}</p>
+<p>{% if area_name %}{{ area_name }} · {% endif %}{{ r.created[:10] }} · {{ r.created[11:19] }} UTC{% if r.model %} · Model {{ r.model }}{% else %} · Manual labelling{% endif %}{% if r.grade_model %} · Bean model {{ r.grade_model }}{% endif %}</p>
 {% if r.saved %}
 <section class="panel summary">
   <h2>{{ counts.defect_beans }} of {{ counts.beans_seen }} classified bean{{ '' if counts.beans_seen == 1 else 's' }} flagged</h2>
@@ -14,15 +14,28 @@
   {% if r.note %}<h3>Roaster’s assessment</h3><p class="note">{{ r.note }}</p>{% endif %}
 </section>
 {% endif %}
-{% if r.touching and r.touching >= 0.25 %}<section class="panel touching" role="note">
+{% set check = r.check %}
+{% if check and not check.ok %}<section class="panel touching retake" role="alert">
+  <h2>Retake this photo</h2>
+  <ul>{% for p in check.problems %}<li>{{ retake_reasons[p] }}</li>{% endfor %}</ul>
+  <p>{{ check.found }} crop{{ '' if check.found == 1 else 's' }}{% if check.estimated %} for about {{ check.estimated }} beans{% endif %}. The bean model was not run, because its calls on these crops would not mean anything.{% if editable and crops %} You can still label the crops by hand.{% endif %}</p>
+  <p><b>For a usable photo:</b> a plain matte white or light-grey card (not a paper towel), only the card in the frame, the beans in one layer with a gap around each, light from above without hard shadows, and the phone held flat over the card.</p>
+</section>
+{% elif r.touching and r.touching >= 0.25 %}<section class="panel touching" role="note">
   <h2>Many beans are touching</h2>
   <p>About {{ '%.0f'|format(r.touching * 100) }}% of the beans in this photo lie against or on top of each other, so some crops show part of a bean or two beans, and some beans are missed. The model’s calls on those crops are unreliable. For a dependable check, spread the beans in one layer with a gap around each and photograph the tray again.</p>
+</section>{% endif %}
+{# A retake runs no model, so missing calls there say nothing about the area. #}
+{% set uncalled = crops|rejectattr('call')|list|length if r.grade_model and r.area and not (check and not check.ok) else 0 %}
+{% if uncalled %}<section class="panel touching" role="note">
+  <h2>{{ uncalled }} of {{ crops|length }} crops got no model call</h2>
+  <p>The model has no {{ area_name|lower }} call for them, usually because they look more like {{ 'roasted' if r.area == 'harvest' else 'green' }} beans. If this tray belongs to the other area, upload it there instead.</p>
 </section>{% endif %}
 {% if grades %}
 <section class="panel grades">
   <h2>Model check ({{ 'mixed green and roasted' if grades.mixed else grades.stage }} beans): {{ grades.defect }} of {{ grades.total }} look{{ 's' if grades.total == 1 }} defective</h2>
   <span class="count">good <b>{{ grades.good }}</b></span><span class="count">defect <b>{{ grades.defect }}</b></span><span class="count">unsure <b>{{ grades.unsure }}</b></span>
-  <p>Trained on public photos of single green arabica and roasted beans. It is most reliable when beans lie apart on a plain, light surface. {% if editable %}Confident calls pre-select a label (normal, quaker, burnt, under-roasted or broken). Choose the type for other defects and check the unsure ones.{% endif %}</p>
+  <p>Trained on public photos of single green arabica and roasted beans. It is most reliable when beans lie apart on a plain, light surface. {% if editable %}Confident calls pre-select a label ({{ 'normal' if r.area == 'harvest' else 'normal, quaker, burnt, under-roasted or broken' }}). Choose the type for other defects and check the unsure ones.{% endif %}</p>
 </section>
 {% endif %}
 <figure><img class="tray" src="{{ url_for('tray_image', record_id=r.id, kind='overview') }}" alt="Tray photo with numbered detections"><figcaption>{{ crops|length }} detected crop{{ '' if crops|length == 1 else 's' }} · <a href="{{ url_for('tray_image', record_id=r.id, kind='original') }}">Open original photo</a></figcaption></figure>

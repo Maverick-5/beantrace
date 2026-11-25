@@ -17,7 +17,13 @@ pip install -e .
 beantrace-intake
 ```
 
-Open **http://127.0.0.1:8765**. Enter a delivery lot ID, take or select a tray photo, check the numbered crops, record missed beans and save. Open the lot’s QR image to print its label. Scanning it opens the same lot and its inspection history. A draft can be reopened from that history. Saved reviews retain the original image bytes, model suggestions, reviewed labels, missed count and the roaster’s note.
+Open **http://127.0.0.1:8765**. Enter a delivery lot ID, choose Harvesting or Roasting, take or select a tray photo, check the numbered crops, record missed beans and save. Open the lot’s QR image to print its label. Scanning it opens the same lot and its inspection history. A draft can be reopened from that history. Saved reviews retain the original image bytes, model suggestions, reviewed labels, missed count and the roaster’s note.
+
+### Photo check
+
+The cropper first looks for the plain, light sheet the beans lie on and searches only that sheet, so the table, a sample bag over the corner or the photo's edge never become crops. It takes the sheet's colour and texture (paper towel embossing, tray grain) from the bare sheet around the beans.
+
+Before any model runs, intake checks the photo. It asks for a retake, and runs no model, when there is no light sheet, no beans, far fewer crops than beans on the sheet, or most beans touching. The inspector can still label the crops by hand. The check is stored with each inspection (`tray_check` in the hosted manifest and the local database).
 
 Intake starts in manual labelling mode. For suggestions, install `pip install -e ".[train]"` and start with `beantrace-intake --checkpoint runs/cnn/label_mobilenetv3_large_100/best.pt`. Use a trusted, locally trained defect checkpoint. The model version travels with each inspection.
 
@@ -112,9 +118,20 @@ from google.colab import drive; drive.mount('/content/drive')
 
 A private repo needs a GitHub token to clone on Colab.
 
+### Separate areas for harvesting and roasting
+
+The solution separates harvesting from roasting. Each area has its own uploads, labels, model classes and history, so a roasted tray is not judged by green-bean rules or the other way round. The lot and its QR are shared.
+
+| Area | Covers | Model today |
+| --- | --- | --- |
+| Harvesting | Picked cherries and the green beans that come from them | Green beans: the four green classes of the shared bean check. Cherry ripeness: none yet |
+| Roasting | Roasted batches | The six roasted classes of the shared bean check. Roast level: none yet |
+
+The inspector opens a lot and picks Harvesting or Roasting before uploading. Both areas still run the one shared model, `models/bean.onnx`, limited to the area's classes. When most of the model's probability lies in the other area, the crop gets no call and the review page says so. Probabilities are not rescaled to the area. Labels from the other area are rejected on save. A `--checkpoint` defect model advises in harvesting only. Inspections from before areas existed stay on the lot page with every label. Exports carry an `area` column; filter on it before training, because `beantrace-baseline` and `beantrace-train` do not. See the [model roadmap](docs/model-roadmap.md).
+
 ### Good/defect bean check (green and roasted)
 
-Both apps run one bean model on every crop. It says whether the bean is **green or roasted**, calls it **good**, **defect** or **unsure** with its confidence and, for roasted beans, names the defect (quaker, fragment, under-roasted, burnt, insect or mould). The review page shows a tray tally and the bean stage. A call of 80 % or more pre-selects the matching label: normal, quaker, burnt, under-roasted or broken. The inspector chooses the type for other defects and checks the unsure ones. Labels that differ from the model's call are marked corrected after saving. The model is `models/bean.onnx` and runs through OpenCV, so the hosted app needs no PyTorch. Pass `--no-grade-model` to the local app to hide it.
+When a photo passes the check above, both apps run one bean model on every crop, limited to the classes of the area the inspector picked. It calls the bean **good**, **defect** or **unsure** with its confidence and, for roasted beans, names the defect (quaker, fragment, under-roasted, burnt, insect or mould). The review page shows a tray tally and the bean stage. A call of 80 % or more pre-selects the matching label: normal in harvesting; normal, quaker, burnt, under-roasted or broken in roasting. The inspector chooses the type for other defects and checks the unsure ones. Labels that differ from the model's call are marked corrected after saving. The model is `models/bean.onnx` and runs through OpenCV, so the hosted app needs no PyTorch. Pass `--no-grade-model` to the local app to hide it.
 
 It is a ConvNeXt-Nano (pretrained on ImageNet-12k) trained on 1,211 green-bean photos (a Kaggle subset of USK-Coffee) and 2,786 roasted-bean photos (Roasted Coffee Defect Dataset). Each bean is cropped onto white as intake crops it, with and without its shadow. Training also shows each bean as a phone might capture it: JPEG compression, blur, sensor noise, warm or cool light, and fewer pixels from further away. Light-colour changes stay within about 12 %, because colour is the main defect signal. It replaced a MobileNetV3 that scored as well on clean photos but failed on phone-like ones.
 

@@ -1,6 +1,8 @@
 import pytest
 
+from beantrace.classes import AREAS, CLASS_NAMES, area_labels
 from beantrace.grade import full_defect_count, grade_sample
+from beantrace.predict import area_call
 
 
 def test_review_reports_only_observations():
@@ -19,3 +21,19 @@ def test_unknown_and_empty():
     assert grade_sample([]).beans_seen == 0
     with pytest.raises(ValueError):
         grade_sample(["mystery"])
+
+
+def test_area_labels_cover_every_class_without_crossing():
+    assert set(area_labels("harvest")) | set(area_labels("roast")) == set(CLASS_NAMES) == set(area_labels(None))
+    assert set(AREAS) == {"harvest", "roast"}
+    with pytest.raises(ValueError):
+        area_labels("cellar")
+
+
+def test_area_call_never_leaves_its_area():
+    probs = {"green_defect": 0.55, "green_premium": 0.05, "roasted_fragment": 0.4}
+    assert area_call(probs) == ("green_defect", 0.55)
+    assert area_call(probs, "harvest") == ("green_defect", 0.55)  # not rescaled to the area
+    assert area_call(probs, "roast") == (None, None)
+    assert area_call({"premium": 0.9, "defect": 0.1}, "harvest") == ("premium", 0.9)  # green-only model
+    assert area_call({"premium": 0.9, "defect": 0.1}, "roast") == (None, None)

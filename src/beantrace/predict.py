@@ -6,11 +6,28 @@ from pathlib import Path
 import cv2
 from PIL import Image
 
-from .classes import BEAN_MODEL_CLASSES, CLASS_NAMES, GRADE_CLASSES
+from .classes import AREA_STAGE, BEAN_MODEL_CLASSES, CLASS_NAMES, GRADE_CLASSES
+from .grade import split_label
 from .segment import square_pad
 
 # Bean-check models the apps can show: green grade only, or green and roasted.
 BEAN_CHECK_CLASSES = {"grade": set(GRADE_CLASSES), "bean": set(BEAN_MODEL_CLASSES)}
+
+
+def area_call(probs: dict[str, float], area: str | None = None) -> tuple[str | None, float | None]:
+    """The top (class, probability), limited to the classes of one area.
+
+    Gives no call when most of the probability lies outside the area, so a
+    photo filed under the wrong area is flagged instead of forced into a
+    class. The probability is not rescaled to the area: a model torn between
+    green and roasted stays unsure.
+    """
+    if area is not None:
+        probs = {k: p for k, p in probs.items() if split_label(k)[0] == AREA_STAGE[area]}
+        if sum(probs.values()) < 0.5:
+            return None, None
+    label = max(probs, key=probs.get)
+    return label, float(probs[label])
 
 
 class DefectModel:
@@ -64,15 +81,11 @@ class GradeModel:
         self.labels = self.model.labels
         self.version = self.model.version
 
-    def __call__(self, beans) -> list[tuple[str, float]]:
-        """Return the top (grade, probability) for each bean."""
+    def __call__(self, beans, area=None) -> list[tuple[str | None, float | None]]:
+        """Return the top (grade, probability) for each bean, limited to one area when given."""
         if not beans:
             return []
-        out = []
-        for probs in self.model([crop_image(bean) for bean in beans]):
-            label = max(probs, key=probs.get)
-            out.append((label, probs[label]))
-        return out
+        return [area_call(probs, area) for probs in self.model([crop_image(bean) for bean in beans])]
 
 
 MEAN = (0.485, 0.456, 0.406)
@@ -122,9 +135,6 @@ class OnnxGradeModel:
             rows.extend((exp / exp.sum(axis=1, keepdims=True)).tolist())
         return rows
 
-    def __call__(self, beans) -> list[tuple[str, float]]:
-        out = []
-        for probs in self.probabilities(beans) if beans else []:
-            i = max(range(len(probs)), key=probs.__getitem__)
-            out.append((self.labels[i], float(probs[i])))
-        return out
+    def __call__(self, beans, area=None) -> list[tuple[str | None, float | None]]:
+        rows = self.probabilities(beans) if beans else []
+        return [area_call(dict(zip(self.labels, probs, strict=True)), area) for probs in rows]

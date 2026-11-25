@@ -11,6 +11,17 @@ This plan covers every dataset in [datasets.md](datasets.md). It says what each 
 
 Both apps crop each bean with the intake cropper, run the bean check through OpenCV (no PyTorch on Vercel) and show good, defect or unsure. The bean check is about 60 MB. The hosted app's function budget leaves room for roughly one more model of that size, or several MobileNetV3-sized ones (about 17 MB), next to OpenCV.
 
+## Separate harvesting and roasting areas
+
+The two areas are kept apart in the app and the record, but not yet in the models. Harvesting covers picked cherries and green beans (the first two stages below). Roasting covers roasted batches (the third). Status: steps 1 and 2 are built, steps 3 and 4 are planned. One ConvNeXt-Nano serves both green and roasted beans, and no harvest (cherry) model exists.
+
+1. Built: each inspection records the area the inspector chose before upload. Older inspections stay unassigned.
+2. Built: only that area's labels are shown and accepted, and the shared model is limited to that area's classes: SCA green defects for harvesting, roast defects for roasting.
+3. Replace the shared bean check with one green model and one roasted model, each tested on held-out partner photos. Filter training exports by their `area` column.
+4. Add the cherry ripeness detector (phase 4) and roast level (phase 1) inside their own areas.
+
+Done when a tray cannot receive a label or call from the other area, and each area reports its own test results.
+
 ## Chain stages and the datasets that serve them
 
 | Stage in the lot record | Question at the hand-off | Datasets |
