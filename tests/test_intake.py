@@ -100,7 +100,8 @@ class Grader:
     def __init__(self, calls=(("defect", 0.91), ("premium", 0.93))):
         self.calls = list(calls)
 
-    def __call__(self, beans):
+    def __call__(self, beans, stage=None):
+        self.stage = stage
         return self.calls[: len(beans)]
 
 
@@ -212,3 +213,32 @@ def test_admin_deletes_an_inspection_then_the_lot(tmp_path):
         assert db.execute("SELECT count(*) FROM crops").fetchone() == (0,)
         audit = [row[0] for row in db.execute("SELECT key FROM kv WHERE key LIKE 'deletions/%'")]
     assert len(audit) == 2
+
+
+def test_tray_stage_reaches_the_bean_model_and_shows_on_the_review(tmp_path):
+    grader = Grader()
+    client = create_app(tmp_path / "intake.db", grader=grader).test_client()
+    csrf, lot = open_lot(client)
+    assert 'name="stage" value="green" checked' in client.get(lot).text
+    upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "stage": "green"}
+    upload["photo"] = (io.BytesIO(encoded_photo()), "tray.png")
+    page = client.get(client.post(lot + "/photos", data=upload).location).text
+    assert grader.stage == "green" and " · Green beans" in page
+    upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "stage": "auto"}
+    upload["photo"] = (io.BytesIO(encoded_photo()), "tray.png")
+    page = client.get(client.post(lot + "/photos", data=upload).location).text
+    assert grader.stage is None and "Green beans" not in page
+
+
+def test_failed_photo_check_skips_the_models(tmp_path):
+    grader = Grader()
+    client = create_app(tmp_path / "intake.db", grader=grader).test_client()
+    csrf, lot = open_lot(client)
+    dark = np.full((300, 400, 3), (30, 40, 55), np.uint8)
+    for c in [(100, 100), (300, 100), (200, 220)]:
+        cv2.ellipse(dark, c, (24, 32), 0, 0, 360, (95, 150, 160), -1)
+    photo = cv2.imencode(".png", dark)[1].tobytes()
+    upload = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "photo": (io.BytesIO(photo), "tray.png")}
+    page = client.get(client.post(lot + "/photos", data=upload).location).text
+    assert "Retake this photo" in page and "No plain, light sheet was found" in page
+    assert "Model check" not in page and not hasattr(grader, "stage")

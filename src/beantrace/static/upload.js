@@ -13,6 +13,7 @@ form.addEventListener('submit', async (event) => {
   const data = new FormData();
   data.set('csrf', form.elements.csrf.value);
   data.set('upload_id', form.elements.upload_id.value);
+  data.set('stage', form.elements.stage ? form.elements.stage.value : 'auto');
   try {
     for (let start = 0; start < file.size; start += size) {
       const index = start / size;

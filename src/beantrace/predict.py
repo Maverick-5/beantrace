@@ -11,6 +11,29 @@ from .segment import square_pad
 
 # Bean-check models the apps can show: green grade only, or green and roasted.
 BEAN_CHECK_CLASSES = {"grade": set(GRADE_CLASSES), "bean": set(BEAN_MODEL_CLASSES)}
+STAGES = ("green", "roasted")
+
+
+def stage_of(label: str) -> str:
+    """Return "green" or "roasted" for a bean-model label; the green-only grade model has no prefix."""
+    prefix = label.partition("_")[0]
+    return prefix if prefix in STAGES and "_" in label else "green"
+
+
+def top_call(labels, probs, stage=None):
+    """(label, probability) of the best class, only among the stage's classes when a stage is given.
+
+    The inspector says whether the tray is green or roasted, so the combined
+    model never calls a green bean "roasted fragment". Probabilities are
+    renormalised over the allowed classes. Returns (None, None) when the model
+    has no class for that stage.
+    """
+    allowed = [i for i, label in enumerate(labels) if stage is None or stage_of(label) == stage]
+    total = sum(probs[i] for i in allowed)
+    if not allowed or total <= 0:
+        return None, None
+    best = max(allowed, key=probs.__getitem__)
+    return labels[best], float(probs[best] / total)
 
 
 class DefectModel:
@@ -64,14 +87,13 @@ class GradeModel:
         self.labels = self.model.labels
         self.version = self.model.version
 
-    def __call__(self, beans) -> list[tuple[str, float]]:
-        """Return the top (grade, probability) for each bean."""
+    def __call__(self, beans, stage=None) -> list[tuple[str, float]]:
+        """Return the top (grade, probability) for each bean, within the stage's classes if given."""
         if not beans:
             return []
         out = []
         for probs in self.model([crop_image(bean) for bean in beans]):
-            label = max(probs, key=probs.get)
-            out.append((label, probs[label]))
+            out.append(top_call(self.labels, [probs[label] for label in self.labels], stage))
         return out
 
 
@@ -122,9 +144,5 @@ class OnnxGradeModel:
             rows.extend((exp / exp.sum(axis=1, keepdims=True)).tolist())
         return rows
 
-    def __call__(self, beans) -> list[tuple[str, float]]:
-        out = []
-        for probs in self.probabilities(beans) if beans else []:
-            i = max(range(len(probs)), key=probs.__getitem__)
-            out.append((self.labels[i], float(probs[i])))
-        return out
+    def __call__(self, beans, stage=None) -> list[tuple[str, float]]:
+        return [top_call(self.labels, probs, stage) for probs in (self.probabilities(beans) if beans else [])]

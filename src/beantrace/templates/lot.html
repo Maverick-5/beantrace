@@ -7,7 +7,12 @@
 {% if can_inspect %}<form class="panel" method="post" enctype="multipart/form-data" action="{{ url_for('upload', lot_id=lot.id) }}">
   <input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="upload_id" value="{{ upload_id }}">
   <h2>Inspect a tray</h2>
-  <p>Spread the beans apart on a plain, light background. Keep the whole tray in view.</p>
+  <p>Lay a plain matte white or light-grey card on the table and spread the beans on it in one layer, with a gap around each bean. Fill the photo with the card: keep the sample bag, labels and hands out of the frame, and hold the phone flat above the card.</p>
+  <fieldset class="stage"><legend>These beans are</legend>
+    <label><input type="radio" name="stage" value="green" checked> Green</label>
+    <label><input type="radio" name="stage" value="roasted"> Roasted</label>
+    <label><input type="radio" name="stage" value="auto"> Not sure</label>
+  </fieldset>
   <label for="photo">Tray photo</label><input type="file" accept="image/jpeg,image/png,image/webp" name="photo" id="photo" required>
   <input hidden type="file" id="camera-photo" accept="image/*" capture="environment" onchange="if (this.files.length) document.getElementById('photo').files = this.files">
   <button class="camera" type="button" onclick="document.getElementById('camera-photo').click()">Use camera</button>
