@@ -1,16 +1,47 @@
 {% extends "base.html" %}
 {% block masthead %}
-<div class="hero"><div class="wrap"><h1>Lot register</h1><p>Inspect a delivery or return to its tray photos and reviews.</p></div></div>
+<div class="register-cover">
+  <div class="wrap cover-inner">
+    <h1>Lot register</h1>
+    <p>{{ 'Open a delivery to inspect a tray or check its history.' if can_inspect else 'Open a delivery to see its tray photos and inspection history.' }}</p>
+  </div>
+</div>
 {% endblock %}
 {% block body %}
 {% if request.args.get('notice') == 'deleted' %}<p class="panel saved-note" role="status">Lot deleted.</p>{% endif %}
 {% if request.args.get('notice') == 'password' %}<p class="panel saved-note" role="status">Password changed. Other devices signed in with the old password are signed out.</p>{% endif %}
-{% if can_inspect %}<form class="panel intake-entry" method="post" action="{{ url_for('new_lot') }}">
-  <input type="hidden" name="csrf" value="{{ session.csrf }}">
-  <label for="name">Delivery lot ID</label>
-  <div class="inline"><input required maxlength="100" id="name" name="name" placeholder="e.g. Kandy-2026-017"><button>Open or create lot</button></div>
-</form>{% endif %}
-<h2>Recorded lots <span class="total">{{ lots|length }}</span></h2>
-{% for lot in lots %}<a class="row" href="{{ url_for('lot', lot_id=lot.id) }}"><strong>{{ lot.name }}</strong><span>{{ lot.n }} inspection{{ '' if lot.n == 1 else 's' }}</span></a>
-{% else %}<p class="empty">{{ 'Enter the identifier on the first delivery to start its record.' if can_inspect else 'No lots are recorded yet.' }}</p>{% endfor %}
+<div class="register-layout{% if not can_inspect %} register-readonly{% endif %}">
+  {% if can_inspect %}
+  <section class="delivery-entry" aria-labelledby="delivery-title">
+    <h2 id="delivery-title">Start an inspection</h2>
+    <p>Enter the ID on the delivery to open its record or create one.</p>
+    <form method="post" action="{{ url_for('new_lot') }}">
+      <input type="hidden" name="csrf" value="{{ session.csrf }}">
+      <label for="name">Delivery lot ID</label>
+      <input required maxlength="100" id="name" name="name" placeholder="e.g. Kandy-2026-017">
+      <button>Open or create lot</button>
+    </form>
+  </section>
+  {% endif %}
+  <section class="ledger" aria-labelledby="recorded-title">
+    <h2 id="recorded-title">Recorded lots <span class="total">{{ lots|length }}</span></h2>
+    {% if lots %}
+    <div id="lot-filter" hidden>
+      <label for="search-lots">Find a lot</label>
+      <input type="search" id="search-lots" placeholder="Search by lot ID" aria-controls="lot-list">
+    </div>
+    <div id="lot-list">
+      {% for lot in lots %}
+      <a class="row" href="{{ url_for('lot', lot_id=lot.id) }}"><strong>{{ lot.name }}</strong><span>{{ lot.n }} inspection{{ '' if lot.n == 1 else 's' }}</span></a>
+      {% endfor %}
+    </div>
+    <p id="filter-status" class="empty" role="status"></p>
+    <script src="{{ url_for('static', filename='register.js') }}" defer></script>
+    {% else %}
+    <div class="empty-register"><strong>No recorded lots yet</strong>
+      <p>{{ 'Open your first delivery using its lot ID. Its inspections will appear here.' if can_inspect else 'Lots will appear here when an inspector records a delivery.' }}</p>
+    </div>
+    {% endif %}
+  </section>
+</div>
 {% endblock %}

@@ -2,27 +2,53 @@
 {% block title %}{{ lot.name }}{% endblock %}
 {% block body %}
 {% if area %}<a class="back" href="{{ url_for('lot', lot_id=lot.id) }}">Lot {{ lot.name }}</a>{% else %}<a class="back" href="{{ url_for('home') }}">Lot register</a>{% endif %}
-<div class="lot-head"><div><h1>{{ lot.name }}</h1><p>Scan the QR to reopen this lot.</p></div>
-<a class="qr" href="{{ url_for('qr', lot_id=lot.id) }}"><img src="{{ url_for('qr', lot_id=lot.id) }}" alt="QR label for {{ lot.name }}"></a></div>
-<nav class="areas" aria-label="Areas">{% for key, label in areas.items() %}
-  <a class="area{{ ' current' if key == area }}" href="{{ url_for('lot', lot_id=lot.id, area=key) }}"{% if key == area %} aria-current="page"{% endif %}><strong>{{ label }}</strong><span>{{ 'Green beans' if key == 'harvest' else 'Roasted batches' }} · {{ area_counts[key] }} inspection{{ '' if area_counts[key] == 1 else 's' }}</span></a>{% endfor %}
-</nav>
+<div class="lot-head">
+  <div><h1>{{ lot.name }}</h1><p>Scan the QR to reopen this lot.</p></div>
+  <a class="qr" href="{{ url_for('qr', lot_id=lot.id) }}"><img src="{{ url_for('qr', lot_id=lot.id) }}" alt="QR label for {{ lot.name }}"><span>Open QR label</span></a>
+</div>
+<section class="work-section" aria-labelledby="area-title">
+  <h2 id="area-title">Inspection area</h2>
+  {% if not area %}<p>{{ 'Choose the type of beans to inspect a tray or see its history.' if can_inspect else 'Choose the type of beans to see its inspection history.' }}</p>{% endif %}
+  <nav class="areas" aria-label="Areas">
+    {% for key, label in areas.items() %}
+    <a class="area{{ ' current' if key == area }}" href="{{ url_for('lot', lot_id=lot.id, area=key) }}"{% if key == area %} aria-current="page"{% endif %}>
+      <strong>{{ label }}</strong><span>{{ 'Green beans' if key == 'harvest' else 'Roasted batches' }}</span>
+      <small>{{ area_counts[key] }} inspection{{ '' if area_counts[key] == 1 else 's' }}</small>
+    </a>
+    {% endfor %}
+  </nav>
+</section>
 {% if not can_inspect %}<p class="panel read-only">You have view access. An inspector uploads and reviews trays for this lot.</p>{% endif %}
-{% if not area %}<p>Choose an area to inspect a tray or see its history.</p>
-{% elif can_inspect %}<form class="panel" method="post" enctype="multipart/form-data" action="{{ url_for('upload', lot_id=lot.id) }}">
-  <input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="upload_id" value="{{ upload_id }}"><input type="hidden" name="area" value="{{ area }}">
-  <h2>{{ 'Inspect a tray of green beans' if area == 'harvest' else 'Inspect a roasted tray' }}</h2>
-  {% if area == 'harvest' %}<p>Picked cherries cannot be checked yet. Photograph green beans only.</p>{% endif %}
-  <p>Lay a plain matte white or light-grey card on the table and spread the beans on it in one layer, with a gap around each bean. Fill the photo with the card: keep the sample bag, labels and hands out of the frame, and hold the phone flat above the card.</p>
-  <label for="photo">Tray photo</label><input type="file" accept="image/jpeg,image/png,image/webp" name="photo" id="photo" required>
-  <input hidden type="file" id="camera-photo" accept="image/*" capture="environment" onchange="if (this.files.length) document.getElementById('photo').files = this.files">
-  <button class="camera" type="button" onclick="document.getElementById('camera-photo').click()">Use camera</button>
-  <button>Find beans</button>
-{% if cloud %}<p id="transfer-status" role="status"></p><script src="{{ url_for('static', filename='upload.js') }}" defer></script>{% endif %}
-</form>{% endif %}
+{% if area and can_inspect %}
+<section class="work-section" aria-labelledby="upload-title" id="upload">
+  <h2 id="upload-title">{{ 'Inspect a tray of green beans' if area == 'harvest' else 'Inspect a roasted tray' }}</h2>
+  <div class="upload-layout">
+    <div class="photo-guide">
+      <h3>Prepare the tray</h3>
+      {% if area == 'harvest' %}<p>Picked cherries cannot be checked yet. Use green beans.</p>{% endif %}
+      <ol><li>Spread the beans in one layer on a plain matte white or light-grey card. Leave a gap around each bean.</li>
+        <li>Hold the phone flat above the tray. Fill the frame with the card and keep bags, labels and hands outside it.</li></ol>
+    </div>
+    <form class="photo-form" method="post" enctype="multipart/form-data" action="{{ url_for('upload', lot_id=lot.id) }}">
+      <input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="upload_id" value="{{ upload_id }}"><input type="hidden" name="area" value="{{ area }}">
+      <label for="photo">Tray photo</label>
+      <input type="file" accept="image/jpeg,image/png,image/webp" name="photo" id="photo" required aria-describedby="photo-help">
+      <small id="photo-help">Choose a JPEG, PNG or WebP image.</small>
+      <input hidden type="file" id="camera-photo" accept="image/*" capture="environment" onchange="if (this.files.length) document.getElementById('photo').files = this.files">
+      <div class="action-bar"><button class="camera" type="button" onclick="document.getElementById('camera-photo').click()">Use camera</button><button>Find beans</button></div>
+      {% if cloud %}<p id="transfer-status" role="status"></p><script src="{{ url_for('static', filename='upload.js') }}" defer></script>{% endif %}
+    </form>
+  </div>
+</section>
+{% endif %}
 {% if request.args.get('notice') == 'deleted' %}<p class="panel saved-note" role="status">Inspection deleted.</p>{% endif %}
-{% if area or records %}<h2>{{ areas[area] ~ ' history' if area else 'Earlier inspections without an area' }}</h2>
-{% for r in records %}<a class="row" href="{{ url_for('review', record_id=r.id) }}"><strong>{{ r.created[:10] }} · {{ r.created[11:19] }} UTC</strong><span>{{ 'Saved' if r.saved else 'Awaiting review' }}</span></a>
-{% else %}<p class="empty">The first tray photo will start this area’s history.</p>{% endfor %}{% endif %}
+{% if area or records %}
+<section class="work-section" aria-labelledby="history-title">
+  <h2 id="history-title">{{ areas[area] ~ ' history' if area else 'Earlier inspections without an area' }}</h2>
+  {% for r in records %}
+  <a class="row" href="{{ url_for('review', record_id=r.id) }}"><strong>{{ r.created[:10] }} <time>{{ r.created[11:19] }} UTC</time></strong><span class="record-state">{{ 'Saved' if r.saved else 'Awaiting review' }}</span></a>
+  {% else %}<p class="empty">No inspections yet. The first tray photo will start this area’s history.</p>{% endfor %}
+</section>
+{% endif %}
 {% if can_delete %}<p class="admin-actions"><a class="danger-link" href="{{ url_for('delete_lot', lot_id=lot.id) }}">Delete this lot…</a></p>{% endif %}
 {% endblock %}
