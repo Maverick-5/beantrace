@@ -25,9 +25,9 @@ except ImportError:  # tests and local tools run without the Vercel SDK
 
 
 from . import accounts
-from .classes import CLASS_NAMES
+from .classes import AREAS, CLASS_NAMES
 from .grade import grade_sample, model_summary, review_crops
-from .intake import CHOICES, analyse_tray, form_stage, jpeg, now, read_tray, review_context
+from .intake import analyse_tray, area_view, choices_for, jpeg, now, read_tray, review_context, uploaded_area
 from .segment import RETAKE_REASONS, square_pad
 
 ID = re.compile(r"[a-f0-9]{32}")
@@ -91,17 +91,17 @@ class PrivateBlobs:
             self.sdk.delete_blob(keys[start : start + 1000])
 
 
-def photo_archive(raw, predictor=None, grader=None, stage=None):
+def photo_archive(raw, area, predictor=None, grader=None):
     image = read_tray(io.BytesIO(raw))
-    beans, check, suggestions, grades = analyse_tray(image, predictor, grader, stage)
+    beans, check, suggestions, grades = analyse_tray(image, area, predictor, grader)
     overview = image.copy()
     stream = io.BytesIO()
     manifest = {
         "created": now(),
-        "model": predictor.version if predictor else None,
+        "area": area,
+        "model": predictor.version if predictor and area == "harvest" else None,
         "grade_model": grader.version if grader else None,
         "touching": check.touching,
-        "stage": stage,
         "tray_check": check.as_dict(),
         "crops": [],
         "size": len(raw),
@@ -216,10 +216,13 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
         for row in rows:
             key = record_key(row["id"])
             row["created"] = require(key + "/created").decode()
+            row["area"] = (store.read(key + "/area") or b"").decode() or None
+        rows.sort(key=lambda r: r["created"], reverse=True)
         return render_template(
             "lot.html",
             lot={"id": lot_id, "name": name},
-            records=sorted(rows, key=lambda r: r["created"], reverse=True),
+            areas=AREAS,
+            **area_view(rows, request.args.get("area")),
             upload_id=uuid.uuid4().hex,
             cloud=True,
         )
@@ -249,17 +252,21 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
         rid = lot_id + "." + tray
         key = record_key(rid)
         if store.read(key + "/tray.zip") is None:
+            area = uploaded_area()
             hashes = request.form.getlist("part")
             if not 1 <= len(hashes) <= MAX_PHOTO // CHUNK or any(not re.fullmatch(r"[a-f0-9]{64}", h) for h in hashes):
                 abort(400, "Enable JavaScript and choose a JPEG, PNG or WebP photo up to 16 MiB.")
             raw = b"".join(require(f"parts/{lot_id}/{tray}/{i}-{h}") for i, h in enumerate(hashes))
-            data = photo_archive(raw, predictor, grader, form_stage(request.form.get("stage")))
+            data = photo_archive(raw, area, predictor, grader)
             # Only publish the tray after its complete, content-addressed original and timestamp exist.
             # Concurrent submissions with the same form ID must refer to the first accepted original.
             spec = json.dumps(hashes).encode()
             store.put_once(key + "/parts.json", spec)
             if require(key + "/parts.json") != spec:
                 abort(409, "A different photo already used this form. Reopen the lot.")
+            store.put_once(key + "/area", area.encode())
+            if require(key + "/area") != area.encode():
+                abort(409, "This photo was already filed under the other area. Reopen the lot.")
             store.put_once(key + "/created", now().encode())
             store.put_once(key + "/tray.zip", data)
         return redirect(url_for("review", record_id=rid), 303)
@@ -276,7 +283,7 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
                 missed = request.form.get("missed", type=int)
                 note = request.form.get("note", "").strip()
                 if (
-                    any(label not in CHOICES for label in labels)
+                    any(label not in choices_for(m.get("area")) for label in labels)
                     or missed is None
                     or not 0 <= missed <= 100000
                     or len(note) > 2000
@@ -306,7 +313,8 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
             r=r,
             retake_reasons=RETAKE_REASONS,
             crops=crops,
-            choices=CHOICES,
+            choices=choices_for(m.get("area")),
+            area_name=AREAS.get(m.get("area")),
             counts=grade_sample(x for x in labels if x in CLASS_NAMES),
             grades=model_summary(crops),
             uncertain=labels.count("uncertain"),

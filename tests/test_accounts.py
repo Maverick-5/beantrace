@@ -97,7 +97,9 @@ def test_viewer_reads_but_cannot_change_anything(cloud):
     assert lot_page.status_code == 200 and "You have view access" in lot_page.text
     token = csrf(home)
     assert viewer.post("/lots", data={"csrf": token, "name": "Lot 10"}).status_code == 403
-    assert viewer.post(f"{lot}/photos", data={"csrf": token, "upload_id": "c" * 32}).status_code == 403
+    assert (
+        viewer.post(f"{lot}/photos", data={"csrf": token, "upload_id": "c" * 32, "area": "harvest"}).status_code == 403
+    )
     assert viewer.get("/admin/users").status_code == 403
     assert "Users" not in home.text.split("</header>")[0]
 
@@ -108,7 +110,7 @@ def test_inspector_corrects_model_picks_and_is_recorded(cloud):
     class Predictor:
         version = "fixture"
 
-        def __call__(self, beans):
+        def __call__(self, beans, area=None):
             return ["normal"] * len(beans)
 
     app = create_cloud(store, OPERATOR["password"], "session-secret", predictor=Predictor())
@@ -122,7 +124,7 @@ def test_inspector_corrects_model_picks_and_is_recorded(cloud):
     photo = cv2.imencode(".png", tray)[1].tobytes()
     upload = "d" * 32
     inspector.post(f"{lot}/parts/{upload}/0", data=photo, headers={"X-CSRF-Token": token})
-    form = {"csrf": token, "upload_id": upload, "part": hashlib.sha256(photo).hexdigest()}
+    form = {"csrf": token, "upload_id": upload, "area": "harvest", "part": hashlib.sha256(photo).hexdigest()}
     review = inspector.post(lot + "/photos", data=form).location
     page = inspector.get(review).text
     assert "Check each crop" in page and "Suggested normal" in page
@@ -192,7 +194,9 @@ def test_local_intake_accounts_survive_restart_and_record_reviewer(tmp_path):
     lot = user.post("/lots", data={"csrf": token, "name": "Local lot"}).location
     tray, _ = make_photo(["normal"], random.Random(4))
     photo = (io.BytesIO(cv2.imencode(".png", tray)[1].tobytes()), "tray.png")
-    review = user.post(lot + "/photos", data={"csrf": token, "upload_id": uuid.uuid4().hex, "photo": photo}).location
+    review = user.post(
+        lot + "/photos", data={"csrf": token, "upload_id": uuid.uuid4().hex, "area": "harvest", "photo": photo}
+    ).location
     n = user.get(review).text.count("<select")
     form = {"csrf": token, "missed": 0, **{f"bean_{i}": "normal" for i in range(n)}}
     assert user.post(review, data=form).status_code == 303

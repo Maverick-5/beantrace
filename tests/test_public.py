@@ -208,15 +208,3 @@ def test_phone_augmentation_keeps_size_and_changes_pixels():
     assert tuple(train_tf(bean).shape) == (3, 64, 64)
     with pytest.raises(ValueError, match="Unknown augment"):
         build_transforms(64, "heavy")
-
-
-def test_bean_model_calls_stay_within_the_chosen_stage():
-    from beantrace.predict import top_call
-
-    labels = ["green_premium", "green_defect", "roasted_normal", "roasted_fragment"]
-    probs = [0.1, 0.1, 0.2, 0.6]
-    assert top_call(labels, probs) == ("roasted_fragment", 0.6)
-    label, p = top_call(labels, probs, "green")
-    assert label == "green_premium" and abs(p - 0.5) < 1e-9
-    assert top_call(["premium", "defect"], [0.7, 0.3], "roasted") == (None, None)
-    assert top_call(["premium", "defect"], [0.7, 0.3], "green") == ("premium", 0.7)

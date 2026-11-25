@@ -20,7 +20,7 @@ from flask import Flask, Response, abort, g, redirect, render_template, request,
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from . import accounts
-from .classes import CLASS_NAMES
+from .classes import AREAS, CLASS_NAMES, area_labels
 from .grade import grade_sample, model_summary, review_crops
 from .segment import RETAKE_REASONS, check_tray, find_background, find_beans
 
@@ -48,39 +48,53 @@ MIGRATIONS = (
     ("crops", "grade_p", "REAL"),
     ("inspections", "reviewer", "TEXT"),
     ("inspections", "touching", "REAL"),
-    ("inspections", "stage", "TEXT"),
+    ("inspections", "area", "TEXT"),
     ("inspections", "tray_check", "TEXT"),
 )
-CHOICES = (*CLASS_NAMES, "uncertain", "not_a_bean")
-STAGES = ("green", "roasted")
 
 
-def form_stage(value):
-    """The tray stage the inspector chose, or None to let the bean model decide."""
-    return value if value in STAGES else None
+def choices_for(area):
+    """Labels a reviewer may save for an inspection in this area (None: from before areas existed)."""
+    return (*area_labels(area), "uncertain", "not_a_bean")
 
 
-def analyse_tray(image, predictor=None, grader=None, stage=None):
+def uploaded_area():
+    area = request.form.get("area")
+    if area not in AREAS:
+        abort(400, "Reopen the lot and choose Harvesting or Roasting.")
+    return area
+
+
+def area_view(records, area):
+    """Lot page content: one area's inspections, or the area choice with older unassigned inspections."""
+    area = area if area in AREAS else None
+    counts = {key: sum(r["area"] == key for r in records) for key in AREAS}
+    return {"area": area, "area_counts": counts, "records": [r for r in records if r["area"] == area]}
+
+
+def analyse_tray(image, area, predictor=None, grader=None):
     """Crop the beans, check the photo, and run the models only when the photo passes.
 
     Returns (beans, check, suggestions, grades). A failed check leaves every
     suggestion and model call empty: calls on bad crops look confident and mislead.
+    Suggestions and calls stay within the area.
     """
     background = find_background(image)
     beans = find_beans(image, background=background)
     check = check_tray(image, beans, background)
-    nothing = [None] * len(beans)
-    suggestions = predictor(beans) if predictor and check.ok else nothing
+    suggestions, grades = [None] * len(beans), [(None, None)] * len(beans)
+    # The SCA defect model is trained on green beans, so it only advises in harvesting.
+    if predictor and check.ok and area == "harvest":
+        allowed = area_labels(area)
+        suggestions = [s if s in allowed else None for s in predictor(beans)]
     if grader and check.ok:
-        grades = grader(beans, stage=stage) if stage else grader(beans)
-    else:
-        grades = [(None, None)] * len(beans)
+        grades = grader(beans, area)
     return beans, check, suggestions, grades
 
 
 def review_context(record):
     """Template fields for a stored inspection: the photo check as a dict and the retake reasons."""
-    r = dict(record)
+    r = {"area": None, **record}
     check = r.pop("tray_check", None)
     r["check"] = json.loads(check) if isinstance(check, str) else check
     return r
@@ -216,10 +230,16 @@ def create_app(database, predictor=None, password=None, grader=None):
         info = one("SELECT * FROM lots WHERE id=?", (lot_id,))
         records = (
             db()
-            .execute("SELECT id, created, saved FROM inspections WHERE lot=? ORDER BY rowid DESC", (lot_id,))
+            .execute("SELECT id, created, saved, area FROM inspections WHERE lot=? ORDER BY rowid DESC", (lot_id,))
             .fetchall()
         )
-        return render_template("lot.html", lot=info, records=records, upload_id=uuid.uuid4().hex)
+        return render_template(
+            "lot.html",
+            lot=info,
+            areas=AREAS,
+            upload_id=uuid.uuid4().hex,
+            **area_view(records, request.args.get("area")),
+        )
 
     @app.get("/lots/<lot_id>/qr.png")
     def qr(lot_id):
@@ -244,10 +264,10 @@ def create_app(database, predictor=None, password=None, grader=None):
         file = request.files.get("photo")
         if not file:
             abort(400, "Select a tray photo.")
+        area = uploaded_area()
         original = file.read()
         image = read_tray(io.BytesIO(original))
-        stage = form_stage(request.form.get("stage"))
-        beans, check, suggestions, grades = analyse_tray(image, predictor, grader, stage)
+        beans, check, suggestions, grades = analyse_tray(image, area, predictor, grader)
         rows = []
         overview = image.copy()
         for bean, suggestion, (grade, grade_p) in zip(beans, suggestions, grades, strict=True):
@@ -262,7 +282,7 @@ def create_app(database, predictor=None, password=None, grader=None):
             rows.append((record_id, bean.index, jpeg(bean.image), json.dumps(bean.bbox), suggestion, grade, grade_p))
         with db():
             cursor = db().execute(
-                "INSERT INTO inspections (id,lot,created,photo,overview,model,grade_model,touching,stage,tray_check) "
+                "INSERT INTO inspections (id,lot,created,photo,overview,model,grade_model,touching,area,tray_check) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(id) DO NOTHING",
                 (
@@ -271,10 +291,10 @@ def create_app(database, predictor=None, password=None, grader=None):
                     now(),
                     original,
                     jpeg(overview),
-                    predictor.version if predictor else None,
+                    predictor.version if predictor and area == "harvest" else None,
                     grader.version if grader else None,
                     check.touching,
-                    stage,
+                    area,
                     json.dumps(check.as_dict()),
                 ),
             )
@@ -290,7 +310,7 @@ def create_app(database, predictor=None, password=None, grader=None):
     def review(record_id):
         record = one(
             "SELECT i.id,i.lot,i.created,i.saved,i.missed,i.note,i.model,i.grade_model,i.reviewer AS by,"
-            "i.touching,i.stage,i.tray_check,l.name FROM inspections i "
+            "i.touching,i.area,i.tray_check,l.name FROM inspections i "
             "JOIN lots l ON l.id=i.lot WHERE i.id=?",
             (record_id,),
         )
@@ -307,7 +327,7 @@ def create_app(database, predictor=None, password=None, grader=None):
             missed = request.form.get("missed", type=int)
             note = request.form.get("note", "").strip()
             if (
-                any(label not in CHOICES for label in labels)
+                any(label not in choices_for(record["area"]) for label in labels)
                 or missed is None
                 or not 0 <= missed <= 100_000
                 or len(note) > 2000
@@ -332,7 +352,8 @@ def create_app(database, predictor=None, password=None, grader=None):
             r=review_context(record),
             retake_reasons=RETAKE_REASONS,
             crops=crops,
-            choices=CHOICES,
+            choices=choices_for(record["area"]),
+            area_name=AREAS.get(record["area"]),
             counts=grade_sample(x for x in labels if x in CLASS_NAMES),
             grades=model_summary(crops),
             uncertain=labels.count("uncertain"),

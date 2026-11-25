@@ -54,6 +54,25 @@ BEAN_MODEL_CLASSES: tuple[str, ...] = tuple(f"green_{c}" for c in GRADE_CLASSES)
     f"roasted_{c}" for c in ROASTED_CLASSES
 )
 
+# Areas of the chain. The inspector picks one before uploading; each has its own labels and model classes.
+# Harvesting covers picked cherries and green beans (no cherry model yet); roasting covers roasted batches.
+AREAS: dict[str, str] = {"harvest": "Harvesting", "roast": "Roasting"}
+AREA_STAGE: dict[str, str] = {"harvest": "green", "roast": "roasted"}
+ROAST_ONLY: frozenset[str] = frozenset({"quaker", "burnt", "under_roasted"})
+# Damage that is visible on a roasted bean as well as on a green one.
+ROAST_LABELS: frozenset[str] = ROAST_ONLY | {"normal", "broken", "severe_insect", "slight_insect"}
+
+
+def area_labels(area: str | None) -> tuple[str, ...]:
+    """Reviewer labels for an area. Inspections from before areas existed (None) keep every label."""
+    if area is None:
+        return CLASS_NAMES
+    if area == "roast":
+        return tuple(n for n in CLASS_NAMES if n in ROAST_LABELS)
+    if area == "harvest":
+        return tuple(n for n in CLASS_NAMES if n not in ROAST_ONLY)
+    raise ValueError(f"Unknown area {area!r}. Known: {', '.join(AREAS)}")
+
 
 def get_class(name: str) -> BeanClass:
     try:

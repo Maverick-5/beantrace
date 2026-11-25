@@ -4,7 +4,7 @@ The Flask entry point is `app.py`. The hosted app stores original photo chunks, 
 
 ## Vercel
 
-Deploy the repository as a Flask project on Python 3.12 with a connected private Blob store and its `BLOB_READ_WRITE_TOKEN`. Set `BEANTRACE_PASSWORD` and a random `BEANTRACE_SESSION_KEY` as sensitive environment variables. Use the project’s stable production alias when printing QR labels. The production MVP supports manual labels and crop detection. A model checkpoint trained in Colab can be evaluated with the existing local intake CLI. Production promotion is a separate deployment decision.
+Deploy the repository as a Flask project on Python 3.12 with a connected private Blob store that uses OIDC. Connecting the store adds `BLOB_STORE_ID`, and the app signs in to Blob with Vercel's short-lived OIDC token, so no read-write token is needed. The runtime logs show `Blob credential kind: oidc`. Set `BEANTRACE_PASSWORD` and a random `BEANTRACE_SESSION_KEY` as sensitive environment variables. Use the project’s stable production alias when printing QR labels. The hosted app detects crops, checks the photo and runs the bundled bean model (`models/bean.onnx`) through OpenCV. A model checkpoint trained in Colab can be evaluated with the local intake CLI. Promoting one to production is a separate decision.
 
 ### Deploy without the Vercel CLI
 
@@ -35,4 +35,4 @@ The scheduled and Colab paths use the same archive names. Trigger installation a
 
 Each run writes `best.pt`, `config.json`, `dataset.json` (source, licence, split counts and a duplicate-image check), `history.json`, the val and test metrics and `results.png` to `BeanTrace/models/<dataset>-<UTC time>/`.
 
-To use a grade run during intake, copy its `best.pt` from Drive and start the local app with `beantrace-intake --grade-checkpoint path/to/best.pt`. The hosted Vercel app stays on manual labels because PyTorch does not fit a Vercel function.
+To use a grade run during intake, copy its `best.pt` from Drive and start the local app with `beantrace-intake --grade-checkpoint path/to/best.pt`. The hosted Vercel app cannot load `.pt` checkpoints because PyTorch does not fit a Vercel function. It runs the bundled ONNX bean model instead.

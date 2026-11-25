@@ -33,9 +33,11 @@ def export(database: Path, out: Path):
         db.execute("BEGIN")
         with (root / "labels.csv").open("w", newline="") as labels, (root / "trays.csv").open("w", newline="") as trays:
             writer, tray_writer = csv.writer(labels), csv.writer(trays)
-            writer.writerow(["path", "label", "species", "lot_id", "inspection_id", "suggested", "grade", "grade_p"])
+            writer.writerow(
+                ["path", "label", "species", "lot_id", "inspection_id", "suggested", "grade", "grade_p", "area"]
+            )
             tray_writer.writerow(
-                ["lot_id", "inspection_id", "detected_crops", "rejected", "missed", "model", "grade_model"]
+                ["lot_id", "inspection_id", "detected_crops", "rejected", "missed", "model", "grade_model", "area"]
             )
             for r in db.execute("SELECT * FROM inspections WHERE saved IS NOT NULL ORDER BY rowid"):
                 crops = db.execute("SELECT * FROM crops WHERE inspection=? ORDER BY idx", (r["id"],))
@@ -51,10 +53,19 @@ def export(database: Path, out: Path):
                     crop = cv2.resize(square_pad(img), (224, 224), interpolation=cv2.INTER_AREA)
                     if not cv2.imwrite(str(root / rel), crop):
                         raise OSError(f"Could not write crop {rel}")
-                    grade = [optional(c, "grade"), optional(c, "grade_p")]
+                    grade = [optional(c, "grade"), optional(c, "grade_p"), optional(r, "area")]
                     writer.writerow([rel.as_posix(), c["reviewed"], "", r["lot"], r["id"], c["suggested"], *grade])
                 tray_writer.writerow(
-                    [r["lot"], r["id"], detected, rejected, r["missed"], r["model"], optional(r, "grade_model")]
+                    [
+                        r["lot"],
+                        r["id"],
+                        detected,
+                        rejected,
+                        r["missed"],
+                        r["model"],
+                        optional(r, "grade_model"),
+                        optional(r, "area"),
+                    ]
                 )
         root.rename(out)
 

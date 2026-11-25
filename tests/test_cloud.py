@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import re
 from zipfile import ZipFile
 
@@ -37,7 +38,9 @@ def test_private_hosted_upload_review_and_feed():
     digest = hashlib.sha256(photo).hexdigest()
     ans = client.post(f"{lot}/parts/{tray}/0", data=photo, headers={"X-CSRF-Token": csrf}, auth=auth)
     assert ans.json["digest"] == digest
-    dest = client.post(lot + "/photos", data={"csrf": csrf, "upload_id": tray, "part": digest}, auth=auth).location
+    dest = client.post(
+        lot + "/photos", data={"csrf": csrf, "upload_id": tray, "area": "harvest", "part": digest}, auth=auth
+    ).location
     assert client.get("/feed", auth=auth).json["records"] == []
     assert client.post(dest, data={"csrf": csrf, "missed": 2, "note": "First assessment"}, auth=auth).status_code == 303
     client.post(dest, data={"csrf": csrf, "missed": 0, "note": "Retry"}, auth=auth)
@@ -86,7 +89,7 @@ def test_hosted_review_shows_model_calls_and_touching_warning():
     class Grader:
         version = "onnx fixture"
 
-        def __call__(self, beans):
+        def __call__(self, beans, area=None):
             return [("defect", 0.9)] + [("premium", 0.95)] * (len(beans) - 1)
 
     store = MemoryStore()
@@ -99,7 +102,7 @@ def test_hosted_review_shows_model_calls_and_touching_warning():
         photo = cv2.imencode(".png", image)[1].tobytes()
         digest = hashlib.sha256(photo).hexdigest()
         client.post(f"{lot}/parts/{tray}/0", data=photo, headers={"X-CSRF-Token": csrf}, auth=auth)
-        form = {"csrf": csrf, "upload_id": tray, "part": digest}
+        form = {"csrf": csrf, "upload_id": tray, "area": "harvest", "part": digest}
         return client.post(lot + "/photos", data=form, auth=auth).location
 
     spread, _ = make_photo(["normal"] * 6, random.Random(9))
@@ -171,3 +174,62 @@ def test_blob_credential_kind_is_logged_once_without_the_credential(monkeypatch,
 
     monkeypatch.setattr(credentials, "default_sync_credentials", broken)
     assert blob_credential_kind() == "unknown"
+
+
+def test_hosted_areas_are_recorded_and_kept_apart():
+    import random
+
+    from scripts.make_synthetic import make_photo
+
+    class Grader:
+        version = "areas"
+        seen = []
+
+        def __call__(self, beans, area=None):
+            self.seen.append(area)
+            return [("roasted_normal", 0.9)] * len(beans)
+
+    store = MemoryStore()
+    client = create_cloud(store, "test", "stable-secret", grader=Grader()).test_client()
+    auth = ("roaster", "test")
+    csrf = re.search('name="csrf" value="([^"]+)', client.get("/", auth=auth).text)[1]
+    lot = client.post("/lots", data={"csrf": csrf, "name": "Lot 6"}, auth=auth).location
+    tray_photo, _ = make_photo(["normal"] * 6, random.Random(9))
+    photo = cv2.imencode(".png", tray_photo)[1].tobytes()
+    digest = hashlib.sha256(photo).hexdigest()
+
+    def upload(tray, **area):
+        client.post(f"{lot}/parts/{tray}/0", data=photo, headers={"X-CSRF-Token": csrf}, auth=auth)
+        form = {"csrf": csrf, "upload_id": tray, "part": digest, **area}
+        return client.post(lot + "/photos", data=form, auth=auth)
+
+    assert upload("a" * 32).status_code == 400
+    record = upload("a" * 32, area="roast").location
+    assert Grader.seen == ["roast"]
+    assert record in client.get(lot + "?area=roast", auth=auth).text
+    assert record not in client.get(lot + "?area=harvest", auth=auth).text
+    assert "Roasting" in client.get(record, auth=auth).text
+    # A form whose upload was cut short cannot be finished under the other area.
+    key = next(k for k in store if k.endswith("/area")).removesuffix("/area")
+    del store[key + "/tray.zip"]
+    assert upload("a" * 32, area="harvest").status_code == 409
+    # Trays saved before areas existed have no area record and stay on the lot page.
+    upload("a" * 32, area="roast")
+    del store[key + "/area"]
+    assert record in client.get(lot, auth=auth).text
+    # Real trays from before areas have no area in the manifest either.
+    old = io.BytesIO()
+    with ZipFile(io.BytesIO(store[key + "/tray.zip"])) as z, ZipFile(old, "w") as out:
+        for name in z.namelist():
+            data = z.read(name)
+            if name == "manifest.json":
+                manifest = json.loads(data)
+                for field in ("area", "tray_check"):
+                    del manifest[field]
+                data = json.dumps(manifest).encode()
+            out.writestr(name, data)
+    store[key + "/tray.zip"] = old.getvalue()
+    reopened = create_cloud(store, "test", "stable-secret").test_client()
+    page = reopened.get(record, auth=auth)
+    assert page.status_code == 200 and "Roasting" not in page.text and "got no model call" not in page.text
+    assert f'href="{lot}"' in page.text

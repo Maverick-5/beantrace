@@ -88,9 +88,9 @@ def training_set(folder, out, *, include_demo=False):
                     target = out / rel
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(z.read(f"crops/{idx}.jpg"))
-                    rows.append((rel.as_posix(), label, "", lot, path.stem, crop["suggested"]))
+                    rows.append((rel.as_posix(), label, "", lot, path.stem, crop["suggested"], manifest.get("area")))
     with (out / "labels.csv").open("w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["path", "label", "species", "lot_id", "inspection_id", "suggested"])
+        writer.writerow(["path", "label", "species", "lot_id", "inspection_id", "suggested", "area"])
         writer.writerows(rows)
     return len(rows), len({r[3] for r in rows})
