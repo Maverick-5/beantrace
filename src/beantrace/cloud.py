@@ -16,6 +16,14 @@ import cv2
 import qrcode
 from flask import Flask, Response, abort, g, redirect, render_template, request, url_for
 
+try:
+    from vercel.headers import set_headers as register_headers
+except ImportError:  # tests and local tools run without the Vercel SDK
+
+    def register_headers(headers):
+        pass
+
+
 from . import accounts
 from .classes import CLASS_NAMES
 from .grade import grade_sample, model_summary, review_crops
@@ -111,6 +119,13 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
         SESSION_REFRESH_EACH_REQUEST=False,
     )
+
+    @app.before_request
+    def blob_credentials():
+        # The Blob SDK reads Vercel's short-lived OIDC token from the request headers registered here.
+        # Without BLOB_STORE_ID it keeps using BLOB_READ_WRITE_TOKEN.
+        register_headers(dict(request.headers))
+
     # Rotating the operator password also invalidates previously issued operator login cookies.
     accounts.install(app, store, password, secret, client_address=vercel_client)
 

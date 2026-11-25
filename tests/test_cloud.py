@@ -112,3 +112,31 @@ def test_hosted_review_shows_model_calls_and_touching_warning():
     for x, y in [(58 + 29 * col, 65 + 23 * row) for row in range(5) for col in range(6)]:
         pile[((xx - x) / 18) ** 2 + ((yy - y) / 15) ** 2 <= 1] = (60, 80, 100)
     assert "Many beans are touching" in client.get(upload(pile, "f" * 32), auth=auth).text
+
+
+def test_blob_sdk_gets_oidc_credentials_from_the_request(monkeypatch):
+    import base64
+    import json
+    import time
+
+    import pytest
+
+    credentials = pytest.importorskip("vercel.blob._internal.credentials")
+    for name in ("BLOB_READ_WRITE_TOKEN", "VERCEL_BLOB_READ_WRITE_TOKEN", "VERCEL_OIDC_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("BLOB_STORE_ID", "store_fixture")
+
+    def part(data):
+        return base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+
+    token = f"{part({'alg': 'none'})}.{part({'exp': int(time.time()) + 3600})}.x"
+    kinds = []
+
+    class Store(MemoryStore):
+        def keys(self, prefix):
+            kinds.append(credentials.default_sync_credentials().kind)
+            return super().keys(prefix)
+
+    client = create_cloud(Store(), "test", "stable-secret").test_client()
+    assert client.get("/", auth=("roaster", "test"), headers={"x-vercel-oidc-token": token}).status_code == 200
+    assert set(kinds) == {credentials.CredentialKind.OIDC}
