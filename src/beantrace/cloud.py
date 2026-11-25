@@ -35,15 +35,34 @@ CHUNK = 1024 * 1024
 MAX_PHOTO = 16 * CHUNK
 
 
+def blob_credential_kind():
+    """Which kind of credential the Blob SDK resolves ("oidc" or "read_write"). Never returns the credential."""
+    try:
+        from vercel.blob._internal.credentials import default_sync_credentials
+
+        kind = getattr(default_sync_credentials().kind, "value", None)
+    except Exception:  # a private SDK function; this log must never affect storage
+        kind = None
+    return kind if kind in {"oidc", "read_write"} else "unknown"
+
+
 class PrivateBlobs:
     def __init__(self):
         from vercel.blob import sync
 
         self.sdk = sync
+        self.logged_kind = None
+
+    def log_credential_kind(self):
+        kind = blob_credential_kind()
+        if kind != self.logged_kind:
+            self.logged_kind = kind
+            print(f"Blob credential kind: {kind}", flush=True)
 
     def read(self, key):
         from vercel.blob import BlobNotFoundError
 
+        self.log_credential_kind()
         try:
             self.sdk.head_blob(key)
             return self.sdk.get_blob(key, access="private").body
@@ -53,6 +72,7 @@ class PrivateBlobs:
     def put_once(self, key, body):
         from vercel.blob import BlobError
 
+        self.log_credential_kind()
         try:
             self.sdk.put_blob(key, body, access="private", allow_overwrite=False, cache_control_max_age=60)
         except BlobError:
@@ -61,9 +81,11 @@ class PrivateBlobs:
                 raise
 
     def keys(self, prefix):
+        self.log_credential_kind()
         return [blob.pathname for blob in self.sdk.query_blobs(prefix=prefix)]
 
     def delete(self, keys):
+        self.log_credential_kind()
         keys = list(keys)
         for start in range(0, len(keys), 1000):
             self.sdk.delete_blob(keys[start : start + 1000])
