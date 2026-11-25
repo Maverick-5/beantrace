@@ -140,3 +140,31 @@ def test_blob_sdk_gets_oidc_credentials_from_the_request(monkeypatch):
     client = create_cloud(Store(), "test", "stable-secret").test_client()
     assert client.get("/", auth=("roaster", "test"), headers={"x-vercel-oidc-token": token}).status_code == 200
     assert set(kinds) == {credentials.CredentialKind.OIDC}
+
+
+def test_blob_credential_kind_is_logged_once_without_the_credential(monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    import pytest
+
+    credentials = pytest.importorskip("vercel.blob._internal.credentials")
+    from beantrace.cloud import PrivateBlobs, blob_credential_kind
+
+    def resolve(kind):
+        creds = credentials.BlobCredentials("secretvalue", "fixture", kind)
+        monkeypatch.setattr(credentials, "default_sync_credentials", lambda: creds)
+
+    blobs = PrivateBlobs()
+    blobs.sdk = SimpleNamespace(query_blobs=lambda prefix: [])
+    resolve(credentials.CredentialKind.OIDC)
+    blobs.keys("lots/")
+    blobs.keys("lots/")  # unchanged, so not logged again
+    resolve(credentials.CredentialKind.READ_WRITE)
+    blobs.keys("lots/")
+    assert capsys.readouterr().out == "Blob credential kind: oidc\nBlob credential kind: read_write\n"
+
+    def broken():
+        raise RuntimeError("secretvalue")
+
+    monkeypatch.setattr(credentials, "default_sync_credentials", broken)
+    assert blob_credential_kind() == "unknown"
