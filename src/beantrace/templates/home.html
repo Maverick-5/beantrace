@@ -5,7 +5,8 @@
 {% block body %}
 {% if request.args.get('notice') == 'deleted' %}<p class="panel saved-note" role="status">Lot deleted.</p>{% endif %}
 {% if request.args.get('notice') == 'password' %}<p class="panel saved-note" role="status">Password changed. Other devices signed in with the old password are signed out.</p>{% endif %}
-{% if can_inspect %}<form class="panel intake-entry" method="post" action="{{ url_for('new_lot') }}">
+{% if can_inspect %}<a class="capture-cta" href="{{ url_for('capture') }}"><strong>Capture a tray</strong><span>Take a photo with this phone and file it under a lot</span></a>
+<form class="panel intake-entry" method="post" action="{{ url_for('new_lot') }}">
   <input type="hidden" name="csrf" value="{{ session.csrf }}">
   <label for="name">Delivery lot ID</label>
   <div class="inline"><input required maxlength="100" id="name" name="name" placeholder="e.g. Kandy-2026-017"><button>Open or create lot</button></div>

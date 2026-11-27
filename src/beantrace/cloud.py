@@ -30,7 +30,9 @@ from .grade import assess_lot, latest_lot_grades, model_summary, review_crops
 from .intake import (
     analyse_tray,
     area_view,
+    capture_page,
     jpeg,
+    lot_name_field,
     now,
     read_tray,
     review_context,
@@ -231,14 +233,25 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
             lots.append({"id": lot, "name": lot_name(lot), "n": counts[lot], "latest": latest})
         return render_template("home.html", lots=sorted(lots, key=lambda item: item["name"]), areas=AREAS)
 
-    @app.post("/lots")
-    def new_lot():
-        name = request.form.get("name", "").strip()
-        if not 1 <= len(name) <= 100:
-            abort(400, "Enter a lot identifier of 1 to 100 characters.")
+    def open_or_create_lot(name):
         lot_id = hashlib.sha256(name.encode()).hexdigest()[:32]
         store.put_once("lots/" + lot_id, name.encode())
-        return redirect(url_for("lot", lot_id=lot_id), 303)
+        return lot_id
+
+    @app.post("/lots")
+    def new_lot():
+        return redirect(url_for("lot", lot_id=open_or_create_lot(lot_name_field())), 303)
+
+    @app.get("/capture")
+    def capture():
+        lots = [{"id": key.split("/")[-1], "name": lot_name(key.split("/")[-1])} for key in store.keys("lots/")]
+        return capture_page(sorted(lots, key=lambda lot: lot["name"]), cloud=True)
+
+    @app.post("/capture/lot")
+    def capture_lot():
+        """Open or create the lot a captured photo goes to; the page then uploads the photo there in parts."""
+        lot_id = open_or_create_lot(lot_name_field())
+        return {"lot": lot_id, "photos": url_for("upload", lot_id=lot_id)}
 
     @app.get("/lots/<lot_id>")
     def lot(lot_id):

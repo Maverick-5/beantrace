@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Capture a tray{% endblock %}
+{% block body %}
+<a class="back" href="{{ url_for('home') }}">Lot register</a>
+<h1>Capture a tray</h1>
+<p>Photograph the tray, then file it under a recorded lot or a new one.</p>
+<noscript><p class="panel touching">This page needs JavaScript. Open the lot from the register and upload the photo there instead.</p></noscript>
+<form id="capture" class="capture" method="post" action="{{ url_for('capture_lot') }}" data-chunked="{{ 'true' if cloud else 'false' }}" novalidate>
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <input type="hidden" name="upload_id" value="{{ upload_id }}">
+  <section class="panel capture-step">
+    <h2><span class="step">1</span> Photo</h2>
+    <p class="muted">Beans in one layer on a plain matte white or light-grey card, with a gap around each. Fill the frame with the card and hold the phone flat above it.</p>
+    <input class="file-hidden" type="file" id="camera-input" accept="image/*" capture="environment">
+    <input class="file-hidden" type="file" id="library-input" accept="image/jpeg,image/png,image/webp">
+    <label class="shutter" for="camera-input"><span id="shutter-text">Take photo</span></label>
+    <label class="library-link" for="library-input">or choose a photo from this device</label>
+    <img id="capture-preview" class="capture-preview" alt="The photo you took" hidden>
+    <p id="photo-name" class="muted" aria-live="polite"></p>
+  </section>
+  <section class="panel capture-step">
+    <h2><span class="step">2</span> Lot</h2>
+    <label for="lot-name">Delivery lot ID</label>
+    <input id="lot-name" name="name" list="lot-names" maxlength="100" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Recorded lot or new ID" required>
+    <datalist id="lot-names">{% for lot in lots %}<option value="{{ lot.name }}">{% endfor %}</datalist>
+    <p id="lot-hint" class="lot-hint" aria-live="polite">{{ lots|length }} recorded lot{{ '' if lots|length == 1 else 's' }}. A new ID creates a new lot.</p>
+    <div id="recent-lots" class="recent-lots" hidden><span class="muted">Your recent lots</span></div>
+  </section>
+  <section class="panel capture-step">
+    <h2><span class="step">3</span> Area</h2>
+    <div class="area-pick">{% for key, label in areas.items() %}
+      <label class="area-option"><input type="radio" name="area" value="{{ key }}" required {{ 'checked' if key == default_area }}>
+        <strong>{{ label }}</strong><span>{{ 'Green beans' if key == 'harvest' else 'Roasted batches' }}</span></label>{% endfor %}
+    </div>
+  </section>
+  <p id="capture-status" class="capture-status" role="status"></p>
+  <button id="capture-submit" class="capture-submit">Upload and find beans</button>
+</form>
+<script src="{{ url_for('static', filename='capture.js') }}" defer></script>
+{% endblock %}

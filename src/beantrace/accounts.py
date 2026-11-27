@@ -10,8 +10,9 @@ Roles, lowest to highest:
 The operator account (`roaster` with BEANTRACE_PASSWORD) is a built-in admin,
 so a new deployment can approve its first users. Accounts live in an
 append-only key store (`read`, `put_once`, `keys`): one immutable record per
-sign-up, admin decision and password change. The newest record wins, and the
-earlier ones form the audit trail. Failed sign-ins and sign-ups are counted
+sign-up, admin decision, password change and profile edit. The newest record
+wins, and the earlier ones form the audit trail. People edit their own details
+(display name, job title, email, phone, preferred area) at /account. Failed sign-ins and sign-ups are counted
 per username and per client address in 15-minute windows.
 """
 
@@ -23,11 +24,13 @@ import json
 import re
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 from flask import Response, abort, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
+
+from .classes import AREAS
 
 ROLES = ("viewer", "inspector", "admin")
 REQUESTABLE = ("viewer", "inspector")
@@ -43,11 +46,33 @@ LOGIN_FAILURES_PER_ADDRESS = 30
 SIGNUPS_PER_ADDRESS = 5
 TOO_MANY = "Too many attempts. Wait 15 minutes and try again."
 
+# Details people keep up to date themselves. The username and role are not among them.
+PROFILE_FIELDS = ("name", "title", "email", "phone", "default_area")
+EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]+\.[^@\s]+")
+PHONE = re.compile(r"\+?[0-9][0-9 ()\-.]{4,29}")
+
+
+def profile_error(profile):
+    """Why a submitted profile cannot be saved, or None."""
+    if not 1 <= len(profile["name"]) <= 80:
+        return "Enter your name (up to 80 characters)."
+    if len(profile["title"]) > 80:
+        return "Keep your job title to 80 characters."
+    if profile["email"] and (len(profile["email"]) > 254 or not EMAIL.fullmatch(profile["email"])):
+        return "Enter an email address like name@example.com, or leave it empty."
+    if profile["phone"] and not PHONE.fullmatch(profile["phone"]):
+        return "Enter a phone number of digits, spaces and + ( ) - . only, or leave it empty."
+    if profile["default_area"] not in {"", *AREAS}:
+        return "Choose an area."
+    return None
+
+
 # Minimum role per endpoint and method. Anything not listed needs an admin.
 PUBLIC = {"static", "login", "signup"}
 SIGNED_IN = {"logout", "account_password"}
+SELF = {"account"}  # any active account, once it has a password of its own
 VIEW = {"home", "lot", "qr", "tray_image", "review"}
-INSPECT = {"new_lot", "part", "upload", "review"}
+INSPECT = {"new_lot", "part", "upload", "review", "capture", "capture_lot"}
 OPERATOR_ONLY = {"feed", "asset"}  # Drive sync uses the operator's Basic credentials
 
 
@@ -77,6 +102,10 @@ class User:
     decided_at: str | None = None
     must_change: bool = False  # set by an admin password reset
     credential: str = "initial"  # identifies the current password; changing it ends other sessions
+    title: str = ""
+    email: str = ""
+    phone: str = ""
+    default_area: str = ""  # preselected on the camera capture page
 
     @property
     def active(self):
@@ -165,24 +194,42 @@ class Accounts:
             return account["password"], False, "initial"
         return record["password"], record["must_change"], key
 
+    def profile(self, uid):
+        """The latest details a person saved for themselves ({} before their first edit)."""
+        _, record = self._latest(f"users/{uid}/profile/")
+        return {k: record[k] for k in PROFILE_FIELDS if isinstance(record.get(k), str)}
+
+    def set_profile(self, uid, profile, *, by):
+        record = {**{k: profile[k] for k in PROFILE_FIELDS}, "by": by, "at": now()}
+        self.store.put_once(f"users/{uid}/profile/{stamp()}", json.dumps(record).encode())
+
+    def with_profile(self, user):
+        """The user with their saved details applied; an empty saved name keeps the original."""
+        profile = self.profile(user.uid)
+        if not profile.get("name"):
+            profile.pop("name", None)
+        return replace(user, **profile)
+
     def get(self, uid):
         account = self._account(uid)
         if account is None:
             return None
         _, state = self._latest(f"users/{uid}/decisions/")
         _, must_change, credential = self._credential(uid, account)
-        return User(
-            uid=uid,
-            username=account["username"],
-            name=account["name"],
-            role=state.get("role"),
-            status=state.get("status", "pending"),
-            requested=account["requested"],
-            created=account["created"],
-            decided_by=state.get("by"),
-            decided_at=state.get("at"),
-            must_change=must_change,
-            credential=credential,
+        return self.with_profile(
+            User(
+                uid=uid,
+                username=account["username"],
+                name=account["name"],
+                role=state.get("role"),
+                status=state.get("status", "pending"),
+                requested=account["requested"],
+                created=account["created"],
+                decided_by=state.get("by"),
+                decided_at=state.get("at"),
+                must_change=must_change,
+                credential=credential,
+            )
         )
 
     def verify(self, uid, password):
@@ -237,7 +284,7 @@ def install(app, store, password, secret, *, client_address=remote_address, basi
 
     def signed_in_user():
         if session.get("operator") == operator_token:
-            return OPERATOR_USER
+            return accounts.with_profile(OPERATOR_USER)
         uid = session.get("user")
         user = accounts.get(uid) if isinstance(uid, str) else None
         if user and user.active and session.get("credential") == user.credential:
@@ -267,7 +314,7 @@ def install(app, store, password, secret, *, client_address=remote_address, basi
             if endpoint in OPERATOR_ONLY or script:
                 g.user = OPERATOR_USER
         if endpoint in OPERATOR_ONLY:
-            if g.user is not OPERATOR_USER:
+            if g.user is None or not g.user.is_operator:
                 return Response("Sign-in required.", 401, {"WWW-Authenticate": 'Basic realm="BeanTrace"'})
         elif endpoint not in PUBLIC:
             if g.user is None:
@@ -280,7 +327,7 @@ def install(app, store, password, secret, *, client_address=remote_address, basi
                 if request.method != "GET":
                     abort(403, "Set a new password first.")
                 return redirect(url_for("account_password"))
-            if endpoint not in SIGNED_IN and not g.user.can(required_role()):
+            if endpoint not in SIGNED_IN | SELF and not g.user.can(required_role()):
                 abort(403, "Your role does not allow this. Ask an admin for access.")
         if request.method == "POST":
             token = request.headers.get("X-CSRF-Token") or request.form.get("csrf", "")
@@ -390,6 +437,18 @@ def install(app, store, password, secret, *, client_address=remote_address, basi
         accounts.set_password(user.uid, new, must_change=False, by=user.username)
         session["credential"] = accounts.get(user.uid).credential  # keep this session, end the others
         return redirect(url_for("home", notice="password"), 303)
+
+    @app.route("/account", methods=["GET", "POST"])
+    def account():
+        user = g.user
+        if request.method == "GET":
+            return render_template("account.html", form=user, areas=AREAS, saved=request.args.get("notice") == "saved")
+        form = {k: request.form.get(k, "").strip() for k in PROFILE_FIELDS}
+        form["email"] = form["email"].lower()
+        if error := profile_error(form):
+            return render_template("account.html", form=form, areas=AREAS, error=error), 400
+        accounts.set_profile(user.uid, form, by=user.username)
+        return redirect(url_for("account", notice="saved"), 303)
 
     @app.get("/admin/users")
     def admin_users():

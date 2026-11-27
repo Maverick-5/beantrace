@@ -60,6 +60,26 @@ def choices_for(area):
     return (*area_labels(area), "uncertain", "not_a_bean")
 
 
+def lot_name_field():
+    name = request.form.get("name", "").strip()
+    if not 1 <= len(name) <= 100:
+        abort(400, "Enter a lot identifier of 1 to 100 characters.")
+    return name
+
+
+def capture_page(lots, cloud=False):
+    """The phone capture page: camera first, then an existing or new lot and the area."""
+    user = g.get("user")
+    return render_template(
+        "capture.html",
+        lots=lots,
+        areas=AREAS,
+        upload_id=uuid.uuid4().hex,
+        default_area=getattr(user, "default_area", "") or "",
+        cloud=cloud,
+    )
+
+
 def uploaded_area():
     area = request.form.get("area")
     if area not in AREAS:
@@ -278,17 +298,27 @@ def create_app(database, predictor=None, password=None, grader=None):
         ]
         return render_template("home.html", lots=lots, areas=AREAS)
 
-    @app.post("/lots")
-    def new_lot():
-        name = request.form.get("name", "").strip()
-        if not 1 <= len(name) <= 100:
-            abort(400, "Enter a lot identifier of 1 to 100 characters.")
+    def open_or_create_lot(name):
         with db():
             db().execute(
                 "INSERT INTO lots VALUES (?,?,?) ON CONFLICT(name) DO NOTHING", (uuid.uuid4().hex, name, now())
             )
-        lot_id = one("SELECT id FROM lots WHERE name=?", (name,))["id"]
-        return redirect(url_for("lot", lot_id=lot_id), code=303)
+        return one("SELECT id FROM lots WHERE name=?", (name,))["id"]
+
+    @app.post("/lots")
+    def new_lot():
+        return redirect(url_for("lot", lot_id=open_or_create_lot(lot_name_field())), code=303)
+
+    @app.get("/capture")
+    def capture():
+        lots = db().execute("SELECT id, name FROM lots ORDER BY created DESC, rowid DESC").fetchall()
+        return capture_page(lots)
+
+    @app.post("/capture/lot")
+    def capture_lot():
+        """Open or create the lot a captured photo goes to; the page then uploads the photo there."""
+        lot_id = open_or_create_lot(lot_name_field())
+        return {"lot": lot_id, "photos": url_for("upload", lot_id=lot_id)}
 
     @app.get("/lots/<lot_id>")
     def lot(lot_id):

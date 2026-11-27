@@ -95,7 +95,6 @@ figcaption { padding:8px 0; font-size:.9rem }
 
 .mast-actions { display:flex; align-items:center; gap:clamp(10px,2vw,24px) }
 .sign-out { color:var(--cream); border:1px solid #9bb5a2; padding:6px 14px; background:transparent; font-size:.9rem }
-@media(max-width:480px) { .mast-actions:has(form) span { display:none } }
 .mast-link { color:var(--sand); font-weight:700; text-underline-offset:4px }
 .read-only { background:var(--linen); color:var(--muted) }
 .corrected { color:var(--rust); font-weight:400 }
@@ -122,7 +121,6 @@ figcaption { padding:8px 0; font-size:.9rem }
 .reset-note { border-inline-start:4px solid #80522f }
 .temporary code { display:inline-block; font-size:1.35rem; letter-spacing:.04em; padding:8px 14px; background:var(--linen); border:1px solid var(--stone); border-radius:6px; user-select:all; overflow-wrap:anywhere }
 a.who { color:var(--sand); font-size:.75rem; letter-spacing:.16em; text-transform:uppercase; font-weight:400 }
-@media(max-width:480px) { .mast-actions:has(form) .who { display:none } }
 .touching { border-inline-start:4px solid var(--rust); background:#fff4ee }
 .touching h2 { font-size:1.4rem; margin:0 0 6px }
 .retake ul { margin:8px 0; padding-inline-start:20px }
@@ -177,3 +175,65 @@ form > button { margin-top:8px }
 .low-confidence { color:#80522f; font-weight:700 }
 .decision .grade-badge { font-size:.85rem; padding:0 10px }
 .decision.changed { color:var(--rust) }
+
+/* Account and phone capture */
+
+.user-title { color:var(--muted); font-weight:400 }
+.user-contact { font-size:.9rem }
+.area-choice { border:0; padding:0; margin:16px 0 0 }
+.area-choice legend { font-weight:700; padding:0 }
+.area-choice small { display:block; margin:2px 0 6px }
+.area-choice .check { margin:6px 0; font-weight:400 }
+.account-form h2 { margin-top:0 }
+.capture-cta { display:grid; gap:2px; margin:24px 0 0; padding:18px 22px; border-radius:12px; background:var(--forest); color:var(--cream); text-decoration:none }
+.capture-cta strong { font-size:1.25rem; font-weight:700 }
+.capture-cta span { color:var(--sand) }
+.capture-cta:hover { background:#315b40 }
+.capture-step h2 { display:flex; align-items:center; gap:12px; margin:0 0 12px; font-size:1.5rem }
+.step { display:inline-grid; place-items:center; width:32px; height:32px; border-radius:50%; background:var(--sand); font:700 1rem/1 "Nunito Sans",sans-serif }
+.file-hidden { position:absolute; width:1px; height:1px; opacity:0; overflow:hidden; pointer-events:none }
+.shutter { display:flex; align-items:center; justify-content:center; min-height:64px; margin:12px 0 8px; border-radius:999px; background:var(--forest); color:var(--cream); font-size:1.15rem; cursor:pointer }
+.shutter::before { content:""; width:22px; height:22px; margin-right:12px; border:3px solid var(--cream); border-radius:50%; box-sizing:border-box }
+.shutter:hover { background:#315b40 }
+.file-hidden:focus-visible + .shutter,#library-input:focus-visible ~ .library-link { outline:3px solid #80522f; outline-offset:3px }
+.library-link { display:block; text-align:center; font-weight:400; text-decoration:underline; text-underline-offset:4px; cursor:pointer }
+.capture-preview { display:block; width:100%; max-height:360px; object-fit:contain; margin-top:12px; border-radius:10px; background:#eeeee8 }
+.lot-hint { margin:8px 0 0; color:var(--muted) }
+.lot-hint.new-lot { color:#80522f; font-weight:700 }
+.recent-lots { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px }
+.recent-lots .muted { width:100% }
+.lot-chip { min-height:40px; padding:6px 14px; background:var(--linen); color:var(--forest); border-color:var(--stone) }
+.lot-chip:hover { background:var(--sand) }
+.area-pick { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+.area-option { display:grid; align-content:start; gap:2px; margin:0; padding:14px 16px; border:1px solid var(--stone); border-radius:10px; background:var(--linen); font-weight:400; cursor:pointer }
+.area-option input { width:20px; min-height:20px; margin:0 0 4px; accent-color:var(--forest) }
+.area-option span { color:var(--muted) }
+.area-option:has(input:checked) { border-color:var(--forest); box-shadow:inset 0 0 0 1px var(--forest); background:var(--cream) }
+.capture-status { min-height:1.55em; font-weight:700 }
+.capture-submit { width:100%; min-height:56px; font-size:1.1rem }
+.shutter span { color:var(--cream) }
+
+/* Phones: slim top bar with an account avatar, navigation in a bottom tab bar */
+.avatar,.tabbar { display:none }
+@media(max-width:720px) {
+  .mast { min-height:56px; padding-top:env(safe-area-inset-top) }
+  .mast-actions { display:none }
+  .brand { font-size:1.4rem }
+  .brand img { width:32px; height:32px }
+  .avatar { display:grid; place-items:center; width:38px; height:38px; border-radius:50%; background:var(--sand); color:var(--forest); font-weight:700; font-size:.9rem; letter-spacing:.04em; text-decoration:none }
+  body:has(.tabbar .tab) main.wrap { padding-bottom:calc(104px + env(safe-area-inset-bottom)) }
+  .tabbar:has(.tab) { display:flex; position:fixed; z-index:10; inset:auto 0 0 0; justify-content:space-around; align-items:flex-end;
+    padding:6px 8px calc(6px + env(safe-area-inset-bottom)); background:#fffef1f2; border-top:1px solid var(--stone);
+    box-shadow:0 -6px 20px #00422514; backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px) }
+  .tab { flex:1; display:grid; justify-items:center; gap:2px; min-height:52px; padding:6px 4px 2px; color:var(--muted); text-decoration:none; font-size:.72rem; font-weight:700; letter-spacing:.02em; border-radius:12px }
+  .tab svg { width:26px; height:26px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
+  .tab[aria-current="page"] { color:var(--forest) }
+  .tab[aria-current="page"]:not(.tab-capture) svg { background:var(--sand); border-radius:999px; padding:2px 14px; width:54px; box-sizing:border-box }
+  .tab:active { background:#0042250d }
+  .tab-capture { color:var(--forest) }
+  .tab-capture .fab { display:grid; place-items:center; width:58px; height:58px; margin-top:-26px; border-radius:50%; background:var(--forest); color:var(--cream);
+    box-shadow:0 6px 16px #00422540, 0 0 0 5px var(--cream) }
+  .tab-capture .fab svg { width:28px; height:28px; stroke-width:1.8 }
+  .tab-capture[aria-current="page"] .fab { background:#315b40 }
+  .capture-cta { display:none }
+}

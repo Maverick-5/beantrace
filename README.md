@@ -19,6 +19,16 @@ beantrace-intake
 
 Open **http://127.0.0.1:8765**. Enter a delivery lot ID, choose Harvesting or Roasting, take or select a tray photo, confirm or change the model's lot label and save. Open the lot’s QR image to print its label. Scanning it opens the same lot and its inspection history. A draft can be reopened from that history. Saved reviews retain the original image bytes, model suggestions, the model's and the reviewer's lot labels, any bean labels and missed count, and the reviewer's assessment.
 
+### Capture from a phone
+
+Inspectors open **Capture** (the camera button in the phone's bottom tab bar, or the link in the header). They take a photo with the phone's camera, or choose one from the device, then pick a recorded lot from the list or type a new lot ID, which creates the lot. After choosing Harvesting or Roasting, **Upload and find beans** opens the lot-label review. The lot is opened or created first (`POST /capture/lot`), and the photo then goes to that lot's usual upload route, in 1 MiB parts on the hosted app. The page remembers the last six lots used on that phone as one-tap shortcuts.
+
+On phones the header shrinks to the brand and an avatar with the person's initials, and navigation moves to a bottom tab bar: Lots, Capture, Users (admins) and Account. Sign out is on the Account page.
+
+### Your account
+
+Everyone signed in can edit their name, job title, email, phone and the area they usually inspect at **/account** (the avatar or name in the header). The preferred area is pre-selected on the capture page. Admins see job titles and contact details on the Users page. Each save is kept as a new record, like other account changes; the username and role stay with admins.
+
 ### Lot labels
 
 The main record of a lot is one overall quality label per inspection, in both areas: **excellent**, **good**, **fair**, **poor** or **reject**. Each area describes the labels in its own terms (defects in green beans for harvesting, roast evenness and quakers for roasting). The lot register shows each lot's latest harvesting and roasting label, the lot page shows them on the area cards, and each inspection in the history carries its label.
@@ -49,7 +59,7 @@ With `BEANTRACE_PASSWORD` set, people request an account at **/signup** and an a
 | inspector | Also create lots, upload trays and save reviews, including corrections to model suggestions |
 | admin | Also approve or reject sign-ups, change roles and disable accounts |
 
-The operator login (`roaster` with `BEANTRACE_PASSWORD`) is the built-in admin that approves the first accounts. The Drive sync and Apps Script keep using it. Role changes and disabling take effect on the person's next request. Every sign-up and decision is stored append-only with who made it and when. Saved inspections record the reviewer, and the review page marks labels that differ from the model's suggestion as corrected. People change their password by selecting their name in the header. An admin can **Reset password** on the Users page: it shows a one-time temporary password, signs out that account's devices and makes the person choose a new password at their next sign-in. Changing a password signs out the account's other devices. The operator password changes only in the deployment settings.
+The operator login (`roaster` with `BEANTRACE_PASSWORD`) is the built-in admin that approves the first accounts. The Drive sync and Apps Script keep using it. Role changes and disabling take effect on the person's next request. Every sign-up and decision is stored append-only with who made it and when. Saved inspections record the reviewer, and the review page marks labels that differ from the model's suggestion as corrected. People change their password from their account page (their name or avatar in the header). An admin can **Reset password** on the Users page: it shows a one-time temporary password, signs out that account's devices and makes the person choose a new password at their next sign-in. Changing a password signs out the account's other devices. The operator password changes only in the deployment settings.
 
 Five wrong passwords for one username, or 30 from one address, block further attempts for 15 minutes. A correct sign-in clears the username's count. One address can send five sign-up requests per 15 minutes.
 
