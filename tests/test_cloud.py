@@ -56,7 +56,8 @@ def test_private_hosted_upload_review_and_feed():
         review["quality"] == "fair" and review["missed"] is None and review["labels"] == [None] * len(review["labels"])
     )
     assert "Harvesting: fair" in client.get("/", auth=auth).text
-    assert "grade-fair" in client.get(lot, auth=auth).text
+    assert "grade-fair" in client.get(lot, auth=auth).text and "reviewer only" in client.get(lot, auth=auth).text
+    assert review["model_quality"] is None  # no bean model in this app
     assert client.get(dest, auth=auth).status_code == 200
     with ZipFile(io.BytesIO(client.get(f"/feed/{rid}/archive-0", auth=auth).data)) as z:
         assert "manifest.json" in z.namelist()

@@ -171,3 +171,9 @@ details.beans[open] summary { margin-bottom:12px }
 .check input { width:20px; min-height:20px; margin:0; accent-color:var(--forest) }
 form > button { margin-top:8px }
 @media(max-width:540px) { .row:has(.lot-grades) { flex-wrap:wrap } .lot-grades { justify-content:flex-start } }
+.model-assessment { margin:8px 0 12px; padding:14px 18px; border-radius:10px; background:var(--linen); border-inline-start:4px solid var(--sage) }
+.model-assessment p { margin:4px 0 }
+.model-assessment .grade-badge { margin-right:8px }
+.low-confidence { color:#80522f; font-weight:700 }
+.decision .grade-badge { font-size:.85rem; padding:0 10px }
+.decision.changed { color:var(--rust) }

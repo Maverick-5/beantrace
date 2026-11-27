@@ -108,35 +108,44 @@ def model_summary(crops):
     }
 
 
-# Share of confidently called beans that look defective, at most, for each suggested lot label.
+# Share of confidently called beans that look defective, at most, for each lot label the model gives.
 LOT_GRADE_LIMITS = (("excellent", 0.03), ("good", 0.08), ("fair", 0.15), ("poor", 0.30))
-SUGGEST_FROM = 10  # fewer confident calls than this say too little about a lot
+CONFIDENT_FROM = 10  # with fewer confident calls the model's lot label is marked low-confidence
 
 
-def suggest_lot_grade(summary):
-    """A lot label suggested from the tray's model calls, or None when the calls cannot support one.
+def assess_lot(summary):
+    """The model's own lot label for a tray, from the share of its confident calls that look defective.
 
-    Unsure calls are left out. A tray with too few confident calls, mostly unsure calls or a mix of
-    green and roasted beans gets no suggestion.
+    Unsure calls are left out of the share. Returns None when the model made no confident call or the
+    tray mixes green and roasted beans. With few confident calls, or more unsure than confident ones,
+    the label is still given but marked low-confidence.
     """
     if not summary or summary["mixed"]:
         return None
     called = summary["good"] + summary["defect"]
-    if called < SUGGEST_FROM or summary["unsure"] > called:
+    if not called:
         return None
     share = summary["defect"] / called
     grade = next((g for g, limit in LOT_GRADE_LIMITS if share <= limit), LOT_GRADES[-1])
-    return {"grade": grade, "share": share, "defect": summary["defect"], "called": called}
+    return {
+        "grade": grade,
+        "share": share,
+        "defect": summary["defect"],
+        "called": called,
+        "unsure": summary["unsure"],
+        "confident": called >= CONFIDENT_FROM and summary["unsure"] <= called,
+    }
 
 
 def latest_lot_grades(records):
     """The most recently saved lot label per area.
 
     Each record is a dict with area, quality and graded (when the label was saved; any strings that sort by time).
+    Records come oldest first, so of two labels saved in the same second the later record wins.
     """
     latest = {}
     for r in records:
         area, graded = r.get("area"), r.get("graded")
-        if r.get("quality") and graded and graded > latest.get(area, {}).get("graded", ""):
-            latest[area] = {"grade": r["quality"], "graded": graded, "id": r.get("id")}
+        if r.get("quality") and graded and graded >= latest.get(area, {}).get("graded", ""):
+            latest[area] = {"grade": r["quality"], "graded": graded, "id": r.get("id"), "model": r.get("model_quality")}
     return latest

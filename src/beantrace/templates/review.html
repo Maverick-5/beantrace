@@ -11,6 +11,7 @@
         {% for x in choices %}<option value="{{ x }}" {{ 'selected' if x == (c.suggested or (c.call.label if c.call)) }}>{{ x.replace('_',' ') }}</option>{% endfor %}</select>{% endif %}
     </div>{% endfor %}</div>
 {% endmacro %}
+{% macro basis(a) %}{{ a.defect }} of {{ a.called }} bean{{ '' if a.called == 1 else 's' }} it called with confidence look{{ 's' if a.called == 1 }} defective ({{ '%.0f'|format(a.share * 100) }}%){% if a.unsure %}; {{ a.unsure }} unsure left out{% endif %}{% endmacro %}
 {% block body %}
 <a class="back" href="{{ url_for('lot', lot_id=r.lot, area=r.area) }}">Lot {{ r.name }}{% if area_name %} · {{ area_name }}{% endif %}</a>
 {% set editable = can_inspect and not r.saved %}
@@ -22,13 +23,17 @@
   <p class="eyebrow">Lot quality{% if area_name %} · {{ area_name }}{% endif %}</p>
   <h2><span class="grade-badge grade-{{ r.quality }}">{{ r.quality|capitalize }}</span></h2>
   <p>{{ guide[r.quality] }}</p>
-  {% if suggestion %}<p class="muted">Model suggested {{ suggestion.grade }}: {{ suggestion.defect }} of {{ suggestion.called }} confidently called beans looked defective.</p>{% endif %}
+  {% set who = 'Reviewed by ' ~ r.by if r.by else 'Reviewed' %}
+  {% if r.model_quality == r.quality %}<p class="decision">{{ who }}, who confirmed the model’s label.</p>
+  {% elif r.model_quality %}<p class="decision changed">The model assessed <span class="grade-badge grade-{{ r.model_quality }}">{{ r.model_quality|capitalize }}</span>. {{ who }}, who changed it to {{ r.quality }}.</p>
+  {% else %}<p class="decision">{{ who }}. The model did not assess this tray, so the reviewer chose the label.</p>{% endif %}
+  {% if r.model_quality and assessment %}<p class="muted">Model basis: {{ basis(assessment) }}.</p>{% endif %}
   {% else %}
   <h2>No lot label</h2>
   <p>This inspection was saved before lot labels were recorded.</p>
-  {% endif %}
   {% if r.by %}<p>Reviewed by {{ r.by }}</p>{% endif %}
-  {% if r.note %}<h3>Roaster’s assessment</h3><p class="note">{{ r.note }}</p>{% endif %}
+  {% endif %}
+  {% if r.note %}<h3>Reviewer’s assessment</h3><p class="note">{{ r.note }}</p>{% endif %}
 </section>
 {% if beans_labelled %}
 <section class="panel bean-summary">
@@ -63,19 +68,28 @@
 </section>
 {% endif %}
 <figure><img class="tray" src="{{ url_for('tray_image', record_id=r.id, kind='overview') }}" alt="Tray photo with numbered detections"><figcaption>{{ crops|length }} detected crop{{ '' if crops|length == 1 else 's' }} · <a href="{{ url_for('tray_image', record_id=r.id, kind='original') }}">Open original photo</a></figcaption></figure>
-{% if not r.saved and not can_inspect %}<p class="panel read-only">You have view access. An inspector gives this tray its lot label before the inspection is saved.</p>{% endif %}
+{% if not r.saved and not can_inspect %}<p class="panel read-only">You have view access. An inspector confirms or changes the model’s lot label before the inspection is saved.</p>{% endif %}
 {% if editable %}
 <form method="post">
   <input type="hidden" name="csrf" value="{{ session.csrf }}">
-  <fieldset class="panel lot-grade">
+  <fieldset class="panel lot-grade"{% if assessment %} data-model="{{ assessment.grade }}"{% endif %}>
     <legend>Lot quality</legend>
-    <p>Look over the whole tray and give the lot one label.{% if suggestion %} The model suggests <b>{{ suggestion.grade }}</b>: {{ suggestion.defect }} of {{ suggestion.called }} beans it called with confidence look defective.{% elif grades %} The model has too few confident calls on this tray to suggest a label.{% endif %}</p>
+    {% if assessment %}
+    <div class="model-assessment">
+      <p class="eyebrow">Model’s assessment</p>
+      <p><span class="grade-badge grade-{{ assessment.grade }}">{{ assessment.grade|capitalize }}</span> {{ basis(assessment) }}.</p>
+      {% if not assessment.confident %}<p class="low-confidence">Low confidence: the model called too few beans with confidence for a dependable lot label. Check the tray yourself.</p>{% endif %}
+    </div>
+    <p>Confirm the model’s label, or choose another and write your own assessment.</p>
+    {% else %}
+    <p>The model did not assess this tray{% if check and not check.ok %}, because the photo failed its check{% elif not r.grade_model %}, because no bean model is running{% elif grades and grades.mixed %}, because it mixes green and roasted beans{% else %}, because it made no confident call{% endif %}. Look over the tray and choose the lot label.</p>
+    {% endif %}
     <div class="grade-options">{% for grade in lot_grades %}
-      <label class="grade-option"><input type="radio" name="quality" value="{{ grade }}" required>
-        <span class="grade-badge grade-{{ grade }}">{{ grade|capitalize }}</span>{% if suggestion and suggestion.grade == grade %} <small class="suggested">Model suggestion</small>{% endif %}
+      <label class="grade-option"><input type="radio" name="quality" value="{{ grade }}" required{% if assessment and assessment.grade == grade %} checked{% endif %}>
+        <span class="grade-badge grade-{{ grade }}">{{ grade|capitalize }}</span>{% if assessment and assessment.grade == grade %} <small class="suggested">Model’s label</small>{% endif %}
         <small>{{ guide[grade] }}</small></label>{% endfor %}
     </div>
-    <label for="note">Roaster’s assessment <span>(optional)</span></label>
+    <label for="note">Your assessment <span id="note-hint">{{ '(optional when you confirm the model’s label, required when you change it)' if assessment else '(optional)' }}</span></label>
     <textarea id="note" name="note" maxlength="2000" rows="3"></textarea>
   </fieldset>
   {% if crops %}
@@ -88,7 +102,7 @@
     <input type="number" id="missed" name="missed" min="0" max="100000" inputmode="numeric">
   </details>
   {% else %}<p class="empty">No crops found. The lot label can still be saved. For bean-by-bean detail, spread the beans in one layer on a plain, light surface and photograph the tray again.</p>{% endif %}
-  <button>Save inspection</button>
+  <button id="save-review">{{ 'Confirm ' ~ assessment.grade ~ ' and save' if assessment else 'Save inspection' }}</button>
 </form>
 <script src="{{ url_for('static', filename='review.js') }}" defer></script>
 {% elif crops %}

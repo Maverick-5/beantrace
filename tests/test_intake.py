@@ -142,7 +142,8 @@ def test_bean_model_calls_good_and_defect_and_marks_corrections(tmp_path):
     assert selected(page, 0) is None  # the inspector picks the defect type
     assert selected(page, 1) == "normal"  # a confident good call is pre-selected
     form = {"csrf": csrf, "quality": "good", "label_beans": "1", "bean_0": "normal", "bean_1": "broken", "missed": 0}
-    assert client.post(draft, data=form).status_code == 303
+    assert client.post(draft, data=form).status_code == 400  # changing the model's label needs an assessment
+    assert client.post(draft, data={**form, "note": "Only one chipped bean"}).status_code == 303
     saved = client.get(draft).text
     assert saved.count("(corrected)") == 2
     out = tmp_path / "dataset"
@@ -151,7 +152,7 @@ def test_bean_model_calls_good_and_defect_and_marks_corrections(tmp_path):
     assert rows[0].endswith(",suggested,grade,grade_p,area")
     assert [r.split(",")[1] for r in rows[1:]] == ["normal", "broken"]
     assert rows[1].endswith(",,defect,0.91,harvest") and rows[2].endswith(",,premium,0.93,harvest")
-    assert (out / "trays.csv").read_text().splitlines()[1].endswith(",,grade fixture,harvest,good")
+    assert (out / "trays.csv").read_text().splitlines()[1].endswith(",,grade fixture,harvest,good,reject")
 
 
 def test_low_confidence_calls_are_unsure_and_not_preselected(tmp_path):
@@ -183,7 +184,7 @@ def test_pilot_database_from_before_grades_still_opens(tmp_path):
         db.commit()
     out = tmp_path / "before-migration"
     export(path, out)  # read-only export of a database intake has not migrated yet
-    assert (out / "trays.csv").read_text().splitlines()[1] == "L,I,1,0,0,,,,"
+    assert (out / "trays.csv").read_text().splitlines()[1] == "L,I,1,0,0,,,,,"
     page = create_app(path).test_client().get("/inspections/I").text
     assert "0 of 1 classified bean flagged" in page and "Grade model" not in page
     assert "No lot label" in page
@@ -352,39 +353,64 @@ def test_crops_without_a_call_warn_about_the_other_area(tmp_path):
     assert selected(page, 0) is None and selected(page, 1) == "normal"
 
 
-def test_lot_label_is_the_main_record_and_bean_labels_are_optional(tmp_path):
+def test_reviewer_confirms_or_changes_the_models_lot_label(tmp_path):
     path = tmp_path / "intake.db"
     grader = Grader([("roasted_normal", 0.97), ("roasted_quaker", 0.92)])
     client = create_app(path, grader=grader).test_client()
     csrf, lot = open_lot(client)
-    form = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "area": "roast"}
-    draft = client.post(lot + "/photos", data={**form, "photo": (io.BytesIO(encoded_photo()), "t.png")}).location
-    page = client.get(draft).text
-    assert "Label this lot" in page and page.count('name="quality"') == 5
-    assert "Even roast colour, no quakers" in page  # the roasting guide, not the green one
-    assert "too few confident calls" in page and "Model suggestion" not in page
+
+    def draft():
+        form = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "area": "roast"}
+        return client.post(lot + "/photos", data={**form, "photo": (io.BytesIO(encoded_photo()), "t.png")}).location
+
+    first = draft()
+    page = client.get(first).text
+    # 1 of 2 confident calls is a quaker: the model labels the lot reject, with thin evidence.
+    assert "Model’s assessment" in page and "1 of 2 beans it called with confidence look defective (50%)" in page
+    assert "Low confidence" in page and "Even roast colour, no quakers" in page  # roasting guide
+    assert re.search(r'value="reject" required checked', page) and page.count(" checked") == 1
+    assert "Confirm reject and save" in page
     assert client.get(lot + "?area=roast").text.count("No label yet") == 2
-    assert client.post(draft, data={"csrf": csrf, "quality": "superb"}).status_code == 400
-    # Pre-selected bean labels are not saved unless the inspector opts in to labelling single beans.
-    untouched = {"csrf": csrf, "quality": "poor", "note": "Quakers", "bean_0": "normal", "bean_1": "quaker"}
-    assert client.post(draft, data=untouched).status_code == 303
-    saved = client.get(draft).text
-    assert "grade-poor" in saved and "Many under- or over-roasted beans" in saved
+    assert client.post(first, data={"csrf": csrf, "quality": "superb"}).status_code == 400
+    # Confirming needs no note. Pre-selected bean labels are not saved unless the reviewer opts in.
+    confirm = {"csrf": csrf, "quality": "reject", "bean_0": "normal", "bean_1": "quaker"}
+    assert client.post(first, data=confirm).status_code == 303
+    saved = client.get(first).text
+    assert "grade-reject" in saved and "who confirmed the model’s label" in saved
     assert "Single beans were not labelled" in saved and "classified bean" not in saved
+    # Changing the label needs the reviewer's own assessment.
+    second = draft()
+    assert client.post(second, data={"csrf": csrf, "quality": "poor"}).status_code == 400
+    assert client.post(second, data={"csrf": csrf, "quality": "poor", "note": "Quakers are few"}).status_code == 303
+    saved = client.get(second).text
+    assert "The model assessed" in saved and "who changed it to poor" in saved and "Quakers are few" in saved
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("SELECT quality, missed FROM inspections").fetchone() == ("poor", None)
-        assert db.execute("SELECT reviewed FROM crops").fetchall() == [(None,), (None,)]
+        rows = db.execute("SELECT quality, model_quality, missed FROM inspections ORDER BY rowid").fetchall()
+        assert rows == [("reject", "reject", None), ("poor", "reject", None)]
+        assert db.execute("SELECT DISTINCT reviewed FROM crops").fetchall() == [(None,)]
     roast_page = client.get(lot + "?area=roast").text
     assert '<b class="grade-badge grade-poor">Poor</b><small>Lot quality' in roast_page
+    assert "changed from model’s reject" in roast_page and "model confirmed" in roast_page
     assert 'grade-badge grade-none">No label yet' in roast_page  # harvesting has no label yet
     assert "Roasting: poor" in client.get("/").text and "Harvesting:" not in client.get("/").text
     out = tmp_path / "dataset"
     export(path, out)
     assert (out / "labels.csv").read_text().count("\n") == 1  # header only: no bean labels to train on
-    assert (out / "trays.csv").read_text().splitlines()[1].endswith(",grade fixture,roast,poor")
+    assert (out / "trays.csv").read_text().splitlines()[2].endswith(",grade fixture,roast,poor,reject")
 
 
-def test_model_suggests_a_lot_label_from_its_tray_calls(tmp_path):
+def test_without_a_model_assessment_the_reviewer_chooses(tmp_path):
+    client = create_app(tmp_path / "intake.db").test_client()
+    csrf, lot = open_lot(client)
+    form = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "area": "harvest"}
+    draft = client.post(lot + "/photos", data={**form, "photo": (io.BytesIO(encoded_photo()), "t.png")}).location
+    page = client.get(draft).text
+    assert "because no bean model is running" in page and " checked" not in page
+    assert client.post(draft, data={"csrf": csrf, "quality": "fair"}).status_code == 303
+    assert "The model did not assess this tray" in client.get(draft).text
+
+
+def test_model_lot_label_follows_its_tray_calls(tmp_path):
     tray, _ = make_photo(["normal"] * 14, random.Random(5))
     photo = cv2.imencode(".png", tray)[1].tobytes()
     grader = Grader([("defect", 0.9)] + [("premium", 0.95)] * 40)
@@ -395,5 +421,5 @@ def test_model_suggests_a_lot_label_from_its_tray_calls(tmp_path):
     found = page.count('<select id="bean_')
     assert found >= 10
     expected = next(grade for grade, limit in LOT_GRADE_LIMITS if 1 / found <= limit)  # one defect in the tray
-    assert f"The model suggests <b>{expected}</b>: 1 of {found} beans" in page
-    assert page.count("Model suggestion") == 1
+    assert f"1 of {found} beans it called with confidence look defective" in page and "Low confidence" not in page
+    assert re.search(rf'value="{expected}" required checked', page)

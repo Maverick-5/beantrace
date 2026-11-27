@@ -1,7 +1,7 @@
 import pytest
 
 from beantrace.classes import AREAS, CLASS_NAMES, area_labels
-from beantrace.grade import full_defect_count, grade_sample, latest_lot_grades, suggest_lot_grade
+from beantrace.grade import assess_lot, full_defect_count, grade_sample, latest_lot_grades
 from beantrace.predict import area_call
 
 
@@ -39,19 +39,31 @@ def test_area_call_never_leaves_its_area():
     assert area_call({"premium": 0.9, "defect": 0.1}, "roast") == (None, None)
 
 
-def test_lot_grade_suggestion_needs_enough_confident_calls():
+def test_model_assesses_the_lot_and_flags_thin_evidence():
     def summary(good, defect, unsure=0, mixed=False):
         return {"good": good, "defect": defect, "unsure": unsure, "mixed": mixed}
 
-    assert suggest_lot_grade(None) is None
-    assert suggest_lot_grade(summary(5, 0)) is None  # too few calls to say anything about a lot
-    assert suggest_lot_grade(summary(5, 5, unsure=11)) is None  # mostly unsure
-    assert suggest_lot_grade(summary(40, 2, mixed=True)) is None  # green and roasted beans on one tray
-    assert suggest_lot_grade(summary(49, 1))["grade"] == "excellent"
-    assert suggest_lot_grade(summary(46, 4))["grade"] == "good"
-    assert suggest_lot_grade(summary(43, 7))["grade"] == "fair"
-    assert suggest_lot_grade(summary(36, 14))["grade"] == "poor"
-    assert suggest_lot_grade(summary(30, 20)) == {"grade": "reject", "share": 0.4, "defect": 20, "called": 50}
+    assert assess_lot(None) is None
+    assert assess_lot(summary(0, 0, unsure=4)) is None  # no confident call at all
+    assert assess_lot(summary(40, 2, mixed=True)) is None  # green and roasted beans on one tray
+    assert [assess_lot(summary(50 - d, d))["grade"] for d in (1, 4, 7, 14, 20)] == [
+        "excellent",
+        "good",
+        "fair",
+        "poor",
+        "reject",
+    ]
+    assert assess_lot(summary(30, 20, unsure=3)) == {
+        "grade": "reject",
+        "share": 0.4,
+        "defect": 20,
+        "called": 50,
+        "unsure": 3,
+        "confident": True,
+    }
+    few, unsure = assess_lot(summary(5, 0)), assess_lot(summary(10, 2, unsure=13))
+    assert few["grade"] == "excellent" and not few["confident"]  # still labelled, but marked low-confidence
+    assert not unsure["confident"]
     records = [
         {"id": "a", "area": "harvest", "quality": "good", "graded": "2026-11-01"},
         {"id": "b", "area": "harvest", "quality": "poor", "graded": "2026-11-03"},
@@ -59,6 +71,6 @@ def test_lot_grade_suggestion_needs_enough_confident_calls():
         {"id": "d", "area": "roast", "quality": None, "graded": "2026-11-09"},
     ]
     assert latest_lot_grades(records) == {
-        "harvest": {"grade": "poor", "graded": "2026-11-03", "id": "b"},
-        "roast": {"grade": "fair", "graded": "2026-11-02", "id": "c"},
+        "harvest": {"grade": "poor", "graded": "2026-11-03", "id": "b", "model": None},
+        "roast": {"grade": "fair", "graded": "2026-11-02", "id": "c", "model": None},
     }

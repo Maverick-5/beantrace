@@ -76,6 +76,7 @@ def export(database: Path, out: Path):
                         optional(r, "grade_model"),
                         optional(r, "area"),
                         optional(r, "quality"),
+                        optional(r, "model_quality"),
                     ]
                 )
         root.rename(out)

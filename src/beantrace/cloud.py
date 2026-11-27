@@ -26,7 +26,7 @@ except ImportError:  # tests and local tools run without the Vercel SDK
 
 from . import accounts
 from .classes import AREAS, LOT_GRADES
-from .grade import latest_lot_grades, review_crops
+from .grade import assess_lot, latest_lot_grades, model_summary, review_crops
 from .intake import (
     analyse_tray,
     area_view,
@@ -194,7 +194,8 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
     def listing(lot_id=None):
         """Trays with whether they are saved and, from the empty label marker keys, their lot label.
 
-        Markers (trays/<lot>/<tray>/quality/<area>/<label>/<saved digits>) let the register show labels
+        Markers (trays/<lot>/<tray>/quality/<area>/<label>/<saved digits>/<model's label or "none">) let the
+        register show labels
         without reading every review.
         """
         prefix = "trays/" if lot_id is None else f"trays/{valid(lot_id)}/"
@@ -202,8 +203,14 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
         marks = {}
         for key in files:
             parts = key.split("/")
-            if len(parts) == 7 and parts[3] == "quality" and parts[4] in AREAS and parts[5] in LOT_GRADES:
-                marks[parts[1] + "." + parts[2]] = {"area": parts[4], "quality": parts[5], "graded": parts[6]}
+            if len(parts) == 8 and parts[3] == "quality" and parts[4] in AREAS and parts[5] in LOT_GRADES:
+                model = parts[7] if parts[7] in LOT_GRADES else None
+                marks[parts[1] + "." + parts[2]] = {
+                    "area": parts[4],
+                    "quality": parts[5],
+                    "graded": parts[6],
+                    "model_quality": model,
+                }
         rows = []
         for key in files:
             if key.endswith("/tray.zip"):
@@ -303,22 +310,17 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
         saved = store.read(key + "/review.json")
         if request.method == "POST":
             if saved is None:
-                quality, labels, missed, note = review_form([c["idx"] for c in m["crops"]], m.get("area"))
-                decision = {
-                    "record": record_id,
-                    "quality": quality,
-                    "labels": labels,
-                    "missed": missed,
-                    "saved": now(),
-                    "note": note,
-                    "by": g.user.username,
-                }
+                calls = review_crops({**c, "reviewed": None} for c in m["crops"])
+                d = review_form([c["idx"] for c in m["crops"]], m.get("area"), assess_lot(model_summary(calls)))
+                decision = {"record": record_id, **d, "saved": now(), "by": g.user.username}
                 store.put_once(key + "/review.json", json.dumps(decision).encode())
                 # A concurrent save may have won; index the review that was actually stored.
                 stored = json.loads(require(key + "/review.json"))
                 if stored.get("quality") in LOT_GRADES and m.get("area") in AREAS:
                     stamp = re.sub(r"\D", "", stored["saved"])[:14]
-                    store.put_once(f"{key}/quality/{m['area']}/{stored['quality']}/{stamp}", stored["quality"].encode())
+                    model = stored.get("model_quality") or "none"
+                    marker = f"{key}/quality/{m['area']}/{stored['quality']}/{stamp}/{model}"
+                    store.put_once(marker, stored["quality"].encode())
             return redirect(url_for("review", record_id=record_id), 303)
         decision = json.loads(saved) if saved else {}
         labels = decision.get("labels", [])

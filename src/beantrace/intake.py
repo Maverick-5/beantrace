@@ -21,7 +21,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from . import accounts
 from .classes import AREAS, CLASS_NAMES, LOT_GRADES, area_labels, lot_grade_guide
-from .grade import grade_sample, latest_lot_grades, model_summary, review_crops, suggest_lot_grade
+from .grade import assess_lot, grade_sample, latest_lot_grades, model_summary, review_crops
 from .segment import RETAKE_REASONS, check_tray, find_background, find_beans
 
 SCHEMA = """
@@ -51,6 +51,7 @@ MIGRATIONS = (
     ("inspections", "area", "TEXT"),
     ("inspections", "tray_check", "TEXT"),
     ("inspections", "quality", "TEXT"),
+    ("inspections", "model_quality", "TEXT"),
 )
 
 
@@ -75,26 +76,34 @@ def area_view(records, area):
     return {
         "area": area,
         "area_counts": counts,
-        "latest": latest_lot_grades(records),
+        "latest": latest_lot_grades(reversed(records)),  # records come newest first
         "records": [r for r in records if r["area"] == area],
         "guide": lot_grade_guide(area),
     }
 
 
-def review_form(indices, area):
-    """The inspector's lot label and note, plus a label per crop and the missed count when they chose to
-    label single beans. Returns (quality, labels, missed, note); unlabelled crops are None."""
+def review_form(indices, area, assessment):
+    """The reviewer's decision on the model's lot label, their assessment and, when they chose to label
+    single beans, a label per crop and the missed count.
+
+    The reviewer confirms the model's label or picks another; changing it needs their own written
+    assessment. Returns a dict with quality, model_quality, labels (None for unlabelled crops), missed, note.
+    """
     quality = request.form.get("quality")
     note = request.form.get("note", "").strip()
+    model_quality = assessment["grade"] if assessment else None
     if quality not in LOT_GRADES or len(note) > 2000:
-        abort(400, "Choose a lot label and limit the note to 2,000 characters.")
+        abort(400, "Confirm the model's lot label or choose another, and limit your assessment to 2,000 characters.")
+    if model_quality and quality != model_quality and not note:
+        abort(400, "You changed the model's lot label. Write your own assessment to say why.")
+    decision = {"quality": quality, "model_quality": model_quality, "note": note}
     if not request.form.get("label_beans"):
-        return quality, [None] * len(indices), None, note
+        return {**decision, "labels": [None] * len(indices), "missed": None}
     labels = [request.form.get(f"bean_{i}") for i in indices]
     missed = request.form.get("missed", type=int)
     if any(label not in choices_for(area) for label in labels) or missed is None or not 0 <= missed <= 100_000:
         abort(400, "To save bean labels, label every crop and enter how many beans the cropper missed.")
-    return quality, labels, missed, note
+    return {**decision, "labels": labels, "missed": missed}
 
 
 def review_page(area, crops, labels):
@@ -109,7 +118,7 @@ def review_page(area, crops, labels):
         "counts": grade_sample(x for x in labelled if x in CLASS_NAMES),
         "beans_labelled": bool(labelled),
         "grades": grades,
-        "suggestion": suggest_lot_grade(grades),
+        "assessment": assess_lot(grades),
         "lot_grades": LOT_GRADES,
         "guide": lot_grade_guide(area),
         "uncertain": labelled.count("uncertain"),
@@ -258,7 +267,10 @@ def create_app(database, predictor=None, password=None, grader=None):
         )
         graded = (
             db()
-            .execute("SELECT id, lot, area, quality, saved AS graded FROM inspections WHERE quality IS NOT NULL")
+            .execute(
+                "SELECT id, lot, area, quality, model_quality, saved AS graded FROM inspections "
+                "WHERE quality IS NOT NULL ORDER BY rowid"
+            )
             .fetchall()
         )
         lots = [
@@ -284,7 +296,7 @@ def create_app(database, predictor=None, password=None, grader=None):
         records = (
             db()
             .execute(
-                "SELECT id, created, saved, area, quality, saved AS graded FROM inspections WHERE lot=? "
+                "SELECT id, created, saved, area, quality, model_quality, saved AS graded FROM inspections WHERE lot=? "
                 "ORDER BY rowid DESC",
                 (lot_id,),
             )
@@ -367,7 +379,7 @@ def create_app(database, predictor=None, password=None, grader=None):
     def review(record_id):
         record = one(
             "SELECT i.id,i.lot,i.created,i.saved,i.missed,i.note,i.model,i.grade_model,i.reviewer AS by,"
-            "i.touching,i.area,i.tray_check,i.quality,l.name FROM inspections i "
+            "i.touching,i.area,i.tray_check,i.quality,i.model_quality,l.name FROM inspections i "
             "JOIN lots l ON l.id=i.lot WHERE i.id=?",
             (record_id,),
         )
@@ -380,17 +392,18 @@ def create_app(database, predictor=None, password=None, grader=None):
             .fetchall()
         )
         if request.method == "POST" and not record["saved"]:
-            quality, labels, missed, note = review_form([crop["idx"] for crop in crops], record["area"])
+            assessment = assess_lot(model_summary(review_crops(crops)))
+            d = review_form([crop["idx"] for crop in crops], record["area"], assessment)
             with db():
                 locked = db().execute(
-                    "UPDATE inspections SET saved=?, missed=?, note=?, reviewer=?, quality=? "
+                    "UPDATE inspections SET saved=?, missed=?, note=?, reviewer=?, quality=?, model_quality=? "
                     "WHERE id=? AND saved IS NULL",
-                    (now(), missed, note, g.user.username, quality, record_id),
+                    (now(), d["missed"], d["note"], g.user.username, d["quality"], d["model_quality"], record_id),
                 )
                 if locked.rowcount:
                     db().executemany(
                         "UPDATE crops SET reviewed=? WHERE inspection=? AND idx=?",
-                        [(label, record_id, crop["idx"]) for label, crop in zip(labels, crops, strict=True)],
+                        [(label, record_id, crop["idx"]) for label, crop in zip(d["labels"], crops, strict=True)],
                     )
         if request.method == "POST":
             return redirect(url_for("review", record_id=record_id), code=303)
