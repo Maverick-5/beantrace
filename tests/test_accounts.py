@@ -127,9 +127,14 @@ def test_inspector_corrects_model_picks_and_is_recorded(cloud):
     form = {"csrf": token, "upload_id": upload, "area": "harvest", "part": hashlib.sha256(photo).hexdigest()}
     review = inspector.post(lot + "/photos", data=form).location
     page = inspector.get(review).text
-    assert "Check each crop" in page and "Suggested normal" in page
+    assert "Label this lot" in page and "Suggested normal" in page
     labels = {f"bean_{i}": "normal" for i in range(page.count("<select"))} | {"bean_1": "broken"}
-    assert inspector.post(review, data={"csrf": token, "missed": 0, **labels}).status_code == 303
+    assert (
+        inspector.post(
+            review, data={"csrf": token, "quality": "good", "label_beans": "1", "missed": 0, **labels}
+        ).status_code
+        == 303
+    )
     saved = admin.get(review).text
     assert "Reviewed by inspector1" in saved and "(corrected)" in saved
 
@@ -198,7 +203,13 @@ def test_local_intake_accounts_survive_restart_and_record_reviewer(tmp_path):
         lot + "/photos", data={"csrf": token, "upload_id": uuid.uuid4().hex, "area": "harvest", "photo": photo}
     ).location
     n = user.get(review).text.count("<select")
-    form = {"csrf": token, "missed": 0, **{f"bean_{i}": "normal" for i in range(n)}}
+    form = {
+        "csrf": token,
+        "quality": "excellent",
+        "label_beans": "1",
+        "missed": 0,
+        **{f"bean_{i}": "normal" for i in range(n)},
+    }
     assert user.post(review, data=form).status_code == 303
     assert "Reviewed by local.inspector" in admin.get(review).text
     assert SqliteKV(db).keys("users/") and not SqliteKV(db).keys("users_")

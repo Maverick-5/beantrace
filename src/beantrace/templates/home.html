@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block masthead %}
-<div class="hero"><div class="wrap"><h1>Lot register</h1><p>Inspect a delivery or return to its tray photos and reviews.</p></div></div>
+<div class="hero"><div class="wrap"><h1>Lot register</h1><p>Each lot carries one quality label for harvesting and one for roasting.</p></div></div>
 {% endblock %}
 {% block body %}
 {% if request.args.get('notice') == 'deleted' %}<p class="panel saved-note" role="status">Lot deleted.</p>{% endif %}
@@ -11,6 +11,7 @@
   <div class="inline"><input required maxlength="100" id="name" name="name" placeholder="e.g. Kandy-2026-017"><button>Open or create lot</button></div>
 </form>{% endif %}
 <h2>Recorded lots <span class="total">{{ lots|length }}</span></h2>
-{% for lot in lots %}<a class="row" href="{{ url_for('lot', lot_id=lot.id) }}"><strong>{{ lot.name }}</strong><span>{{ lot.n }} inspection{{ '' if lot.n == 1 else 's' }}</span></a>
+{% for lot in lots %}<a class="row" href="{{ url_for('lot', lot_id=lot.id) }}"><strong>{{ lot.name }}</strong><span class="lot-grades">{% for key, label in areas.items() %}{% set grade = lot.latest.get(key) %}{% if grade %}<b class="grade-badge grade-{{ grade.grade }}" title="Latest {{ label|lower }} lot label">{{ label }}: {{ grade.grade }}</b>{% endif %}{% endfor %}
+  {{ lot.n }} inspection{{ '' if lot.n == 1 else 's' }}</span></a>
 {% else %}<p class="empty">{{ 'Enter the identifier on the first delivery to start its record.' if can_inspect else 'No lots are recorded yet.' }}</p>{% endfor %}
 {% endblock %}

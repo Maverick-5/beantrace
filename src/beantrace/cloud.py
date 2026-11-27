@@ -25,10 +25,20 @@ except ImportError:  # tests and local tools run without the Vercel SDK
 
 
 from . import accounts
-from .classes import AREAS, CLASS_NAMES
-from .grade import grade_sample, model_summary, review_crops
-from .intake import analyse_tray, area_view, choices_for, jpeg, now, read_tray, review_context, uploaded_area
-from .segment import RETAKE_REASONS, square_pad
+from .classes import AREAS, LOT_GRADES
+from .grade import assess_lot, latest_lot_grades, model_summary, review_crops
+from .intake import (
+    analyse_tray,
+    area_view,
+    jpeg,
+    now,
+    read_tray,
+    review_context,
+    review_form,
+    review_page,
+    uploaded_area,
+)
+from .segment import square_pad
 
 ID = re.compile(r"[a-f0-9]{32}")
 CHUNK = 1024 * 1024
@@ -182,23 +192,44 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
         return require(key + "/tray.zip")
 
     def listing(lot_id=None):
+        """Trays with whether they are saved and, from the empty label marker keys, their lot label.
+
+        Markers (trays/<lot>/<tray>/quality/<area>/<label>/<saved digits>/<model's label or "none">) let the
+        register show labels
+        without reading every review.
+        """
         prefix = "trays/" if lot_id is None else f"trays/{valid(lot_id)}/"
         files = set(store.keys(prefix))
+        marks = {}
+        for key in files:
+            parts = key.split("/")
+            if len(parts) == 8 and parts[3] == "quality" and parts[4] in AREAS and parts[5] in LOT_GRADES:
+                model = parts[7] if parts[7] in LOT_GRADES else None
+                marks[parts[1] + "." + parts[2]] = {
+                    "area": parts[4],
+                    "quality": parts[5],
+                    "graded": parts[6],
+                    "model_quality": model,
+                }
         rows = []
         for key in files:
             if key.endswith("/tray.zip"):
                 _, lot, tray, _ = key.split("/")
-                rows.append({"id": lot + "." + tray, "lot": lot, "saved": f"trays/{lot}/{tray}/review.json" in files})
+                rid = lot + "." + tray
+                saved = f"trays/{lot}/{tray}/review.json" in files
+                rows.append({"area": None, **marks.get(rid, {}), "id": rid, "lot": lot, "saved": saved})
         return rows
 
     @app.get("/")
     def home():
-        counts = Counter(r["lot"] for r in listing())
+        rows = listing()
+        counts = Counter(r["lot"] for r in rows)
         lots = []
         for key in store.keys("lots/"):
             lot = key.split("/")[-1]
-            lots.append({"id": lot, "name": lot_name(lot), "n": counts[lot]})
-        return render_template("home.html", lots=sorted(lots, key=lambda item: item["name"]))
+            latest = latest_lot_grades(r for r in rows if r["lot"] == lot)
+            lots.append({"id": lot, "name": lot_name(lot), "n": counts[lot], "latest": latest})
+        return render_template("home.html", lots=sorted(lots, key=lambda item: item["name"]), areas=AREAS)
 
     @app.post("/lots")
     def new_lot():
@@ -216,7 +247,7 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
         for row in rows:
             key = record_key(row["id"])
             row["created"] = require(key + "/created").decode()
-            row["area"] = (store.read(key + "/area") or b"").decode() or None
+            row["area"] = row["area"] or (store.read(key + "/area") or b"").decode() or None
         rows.sort(key=lambda r: r["created"], reverse=True)
         return render_template(
             "lot.html",
@@ -279,47 +310,24 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
         saved = store.read(key + "/review.json")
         if request.method == "POST":
             if saved is None:
-                labels = [request.form.get(f"bean_{c['idx']}") for c in m["crops"]]
-                missed = request.form.get("missed", type=int)
-                note = request.form.get("note", "").strip()
-                if (
-                    any(label not in choices_for(m.get("area")) for label in labels)
-                    or missed is None
-                    or not 0 <= missed <= 100000
-                    or len(note) > 2000
-                ):
-                    abort(400, "Check the labels, missed count and note length.")
-                store.put_once(
-                    key + "/review.json",
-                    json.dumps(
-                        {
-                            "record": record_id,
-                            "labels": labels,
-                            "missed": missed,
-                            "saved": now(),
-                            "note": note,
-                            "by": g.user.username,
-                        }
-                    ).encode(),
-                )
+                calls = review_crops({**c, "reviewed": None} for c in m["crops"])
+                d = review_form([c["idx"] for c in m["crops"]], m.get("area"), assess_lot(model_summary(calls)))
+                decision = {"record": record_id, **d, "saved": now(), "by": g.user.username}
+                store.put_once(key + "/review.json", json.dumps(decision).encode())
+                # A concurrent save may have won; index the review that was actually stored.
+                stored = json.loads(require(key + "/review.json"))
+                if stored.get("quality") in LOT_GRADES and m.get("area") in AREAS:
+                    stamp = re.sub(r"\D", "", stored["saved"])[:14]
+                    model = stored.get("model_quality") or "none"
+                    marker = f"{key}/quality/{m['area']}/{stored['quality']}/{stamp}/{model}"
+                    store.put_once(marker, stored["quality"].encode())
             return redirect(url_for("review", record_id=record_id), 303)
         decision = json.loads(saved) if saved else {}
         labels = decision.get("labels", [])
         lot_id = record_id.split(".")[0]
         r = review_context({**m, **decision, "lot": lot_id, "name": lot_name(lot_id), "id": record_id})
         crops = review_crops({**c, "reviewed": labels[c["idx"]] if saved else None} for c in m["crops"])
-        return render_template(
-            "review.html",
-            r=r,
-            retake_reasons=RETAKE_REASONS,
-            crops=crops,
-            choices=choices_for(m.get("area")),
-            area_name=AREAS.get(m.get("area")),
-            counts=grade_sample(x for x in labels if x in CLASS_NAMES),
-            grades=model_summary(crops),
-            uncertain=labels.count("uncertain"),
-            rejected=labels.count("not_a_bean"),
-        )
+        return render_template("review.html", r=r, **review_page(m.get("area"), crops, labels))
 
     @app.get("/inspections/<record_id>/image/<kind>")
     def tray_image(record_id, kind):
