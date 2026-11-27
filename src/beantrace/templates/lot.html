@@ -4,8 +4,10 @@
 {% if area %}<a class="back" href="{{ url_for('lot', lot_id=lot.id) }}">Lot {{ lot.name }}</a>{% else %}<a class="back" href="{{ url_for('home') }}">Lot register</a>{% endif %}
 <div class="lot-head"><div><h1>{{ lot.name }}</h1><p>Scan the QR to reopen this lot.</p></div>
 <a class="qr" href="{{ url_for('qr', lot_id=lot.id) }}"><img src="{{ url_for('qr', lot_id=lot.id) }}" alt="QR label for {{ lot.name }}"></a></div>
-<nav class="areas" aria-label="Areas">{% for key, label in areas.items() %}
-  <a class="area{{ ' current' if key == area }}" href="{{ url_for('lot', lot_id=lot.id, area=key) }}"{% if key == area %} aria-current="page"{% endif %}><strong>{{ label }}</strong><span>{{ 'Green beans' if key == 'harvest' else 'Roasted batches' }} · {{ area_counts[key] }} inspection{{ '' if area_counts[key] == 1 else 's' }}</span></a>{% endfor %}
+<nav class="areas" aria-label="Areas">{% for key, label in areas.items() %}{% set grade = latest.get(key) %}
+  <a class="area{{ ' current' if key == area }}" href="{{ url_for('lot', lot_id=lot.id, area=key) }}"{% if key == area %} aria-current="page"{% endif %}><strong>{{ label }}</strong>
+    {% if grade %}<b class="grade-badge grade-{{ grade.grade }}">{{ grade.grade|capitalize }}</b><small>Lot quality · latest label {{ grade.graded[:10] }}</small>{% else %}<b class="grade-badge grade-none">No label yet</b>{% endif %}
+    <span>{{ 'Green beans' if key == 'harvest' else 'Roasted batches' }} · {{ area_counts[key] }} inspection{{ '' if area_counts[key] == 1 else 's' }}</span></a>{% endfor %}
 </nav>
 {% if not can_inspect %}<p class="panel read-only">You have view access. An inspector uploads and reviews trays for this lot.</p>{% endif %}
 {% if not area %}<p>Choose an area to inspect a tray or see its history.</p>
@@ -18,11 +20,12 @@
   <input hidden type="file" id="camera-photo" accept="image/*" capture="environment" onchange="if (this.files.length) document.getElementById('photo').files = this.files">
   <button class="camera" type="button" onclick="document.getElementById('camera-photo').click()">Use camera</button>
   <button>Find beans</button>
+  <p class="muted">Next you give the tray one lot label ({{ guide|join(', ') }}). Labelling single beans is optional.</p>
 {% if cloud %}<p id="transfer-status" role="status"></p><script src="{{ url_for('static', filename='upload.js') }}" defer></script>{% endif %}
 </form>{% endif %}
 {% if request.args.get('notice') == 'deleted' %}<p class="panel saved-note" role="status">Inspection deleted.</p>{% endif %}
 {% if area or records %}<h2>{{ areas[area] ~ ' history' if area else 'Earlier inspections without an area' }}</h2>
-{% for r in records %}<a class="row" href="{{ url_for('review', record_id=r.id) }}"><strong>{{ r.created[:10] }} · {{ r.created[11:19] }} UTC</strong><span>{{ 'Saved' if r.saved else 'Awaiting review' }}</span></a>
+{% for r in records %}<a class="row" href="{{ url_for('review', record_id=r.id) }}"><strong>{{ r.created[:10] }} · {{ r.created[11:19] }} UTC</strong><span>{% if r.quality %}<b class="grade-badge grade-{{ r.quality }}">{{ r.quality|capitalize }}</b>{% elif r.saved %}Saved{% else %}Awaiting lot label{% endif %}</span></a>
 {% else %}<p class="empty">The first tray photo will start this area’s history.</p>{% endfor %}{% endif %}
 {% if can_delete %}<p class="admin-actions"><a class="danger-link" href="{{ url_for('delete_lot', lot_id=lot.id) }}">Delete this lot…</a></p>{% endif %}
 {% endblock %}

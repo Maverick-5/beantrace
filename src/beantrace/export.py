@@ -37,7 +37,17 @@ def export(database: Path, out: Path):
                 ["path", "label", "species", "lot_id", "inspection_id", "suggested", "grade", "grade_p", "area"]
             )
             tray_writer.writerow(
-                ["lot_id", "inspection_id", "detected_crops", "rejected", "missed", "model", "grade_model", "area"]
+                [
+                    "lot_id",
+                    "inspection_id",
+                    "detected_crops",
+                    "rejected",
+                    "missed",
+                    "model",
+                    "grade_model",
+                    "area",
+                    "quality",
+                ]
             )
             for r in db.execute("SELECT * FROM inspections WHERE saved IS NOT NULL ORDER BY rowid"):
                 crops = db.execute("SELECT * FROM crops WHERE inspection=? ORDER BY idx", (r["id"],))
@@ -65,6 +75,7 @@ def export(database: Path, out: Path):
                         r["model"],
                         optional(r, "grade_model"),
                         optional(r, "area"),
+                        optional(r, "quality"),
                     ]
                 )
         root.rename(out)

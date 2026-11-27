@@ -4,7 +4,7 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from .classes import get_class
+from .classes import LOT_GRADES, get_class
 
 
 @dataclass(frozen=True)
@@ -106,3 +106,37 @@ def model_summary(crops):
         "roasted": stages["roasted"],
         **{v: verdicts.get(v, 0) for v in ("good", "defect", "unsure")},
     }
+
+
+# Share of confidently called beans that look defective, at most, for each suggested lot label.
+LOT_GRADE_LIMITS = (("excellent", 0.03), ("good", 0.08), ("fair", 0.15), ("poor", 0.30))
+SUGGEST_FROM = 10  # fewer confident calls than this say too little about a lot
+
+
+def suggest_lot_grade(summary):
+    """A lot label suggested from the tray's model calls, or None when the calls cannot support one.
+
+    Unsure calls are left out. A tray with too few confident calls, mostly unsure calls or a mix of
+    green and roasted beans gets no suggestion.
+    """
+    if not summary or summary["mixed"]:
+        return None
+    called = summary["good"] + summary["defect"]
+    if called < SUGGEST_FROM or summary["unsure"] > called:
+        return None
+    share = summary["defect"] / called
+    grade = next((g for g, limit in LOT_GRADE_LIMITS if share <= limit), LOT_GRADES[-1])
+    return {"grade": grade, "share": share, "defect": summary["defect"], "called": called}
+
+
+def latest_lot_grades(records):
+    """The most recently saved lot label per area.
+
+    Each record is a dict with area, quality and graded (when the label was saved; any strings that sort by time).
+    """
+    latest = {}
+    for r in records:
+        area, graded = r.get("area"), r.get("graded")
+        if r.get("quality") and graded and graded > latest.get(area, {}).get("graded", ""):
+            latest[area] = {"grade": r["quality"], "graded": graded, "id": r.get("id")}
+    return latest

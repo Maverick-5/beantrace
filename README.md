@@ -17,7 +17,15 @@ pip install -e .
 beantrace-intake
 ```
 
-Open **http://127.0.0.1:8765**. Enter a delivery lot ID, choose Harvesting or Roasting, take or select a tray photo, check the numbered crops, record missed beans and save. Open the lot’s QR image to print its label. Scanning it opens the same lot and its inspection history. A draft can be reopened from that history. Saved reviews retain the original image bytes, model suggestions, reviewed labels, missed count and the roaster’s note.
+Open **http://127.0.0.1:8765**. Enter a delivery lot ID, choose Harvesting or Roasting, take or select a tray photo, give the tray one lot label and save. Open the lot’s QR image to print its label. Scanning it opens the same lot and its inspection history. A draft can be reopened from that history. Saved reviews retain the original image bytes, model suggestions, the lot label, any bean labels and missed count, and the roaster’s note.
+
+### Lot labels
+
+The main record of a lot is one overall quality label per inspection, in both areas: **excellent**, **good**, **fair**, **poor** or **reject**. Each area describes the labels in its own terms (defects in green beans for harvesting, roast evenness and quakers for roasting). The lot register shows each lot's latest harvesting and roasting label, the lot page shows them on the area cards, and each inspection in the history carries its label.
+
+When the bean model has at least 10 confident calls on a tray of one stage, the review page suggests a label from the share of those beans that look defective (up to 3 % excellent, 8 % good, 15 % fair, 30 % poor, above that reject). The suggestion is marked but never pre-selected; the inspector chooses.
+
+Labelling single beans is optional and sits in a collapsed **Label single beans** section. Bean labels and the missed count are saved only when the inspector ticks *Save a label for every crop*; then every crop and the missed count are required, as before. Model pre-selections in that section are not saved on their own. Only inspections with bean labels add rows to the training export. `trays.csv` has a `quality` column, and hosted reviews store `quality` in `review.json` with `labels` of `null` for unlabelled crops. Inspections saved before lot labels show "No lot label".
 
 ### Photo check
 
@@ -69,7 +77,7 @@ The export supplies reviewed crops with lot IDs and a tray-level CSV for missed 
 | `src/beantrace/train.py` | Fine-tunes a pretrained CNN via `timm` (`beantrace-train`) |
 | `src/beantrace/public.py` | Trains roast-level and bean-grade models on public datasets (`beantrace-public`) |
 | `src/beantrace/metrics.py` | Accuracy, macro F1, Cohen's kappa, confusion matrix |
-| `src/beantrace/grade.py` | Summarises the actual reviewed labels for one tray |
+| `src/beantrace/grade.py` | Summarises the reviewed labels for one tray and suggests a lot label from the model's calls |
 | `src/beantrace/classes.py` | Label set and SCA defect weights |
 | `scripts/make_synthetic.py` | Fake bean photos for testing the pipeline only |
 | `scripts/make_public_notebook.py` | Regenerates the public-dataset Colab notebook |

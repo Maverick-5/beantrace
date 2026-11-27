@@ -20,8 +20,8 @@ from flask import Flask, Response, abort, g, redirect, render_template, request,
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from . import accounts
-from .classes import AREAS, CLASS_NAMES, area_labels
-from .grade import grade_sample, model_summary, review_crops
+from .classes import AREAS, CLASS_NAMES, LOT_GRADES, area_labels, lot_grade_guide
+from .grade import grade_sample, latest_lot_grades, model_summary, review_crops, suggest_lot_grade
 from .segment import RETAKE_REASONS, check_tray, find_background, find_beans
 
 SCHEMA = """
@@ -50,6 +50,7 @@ MIGRATIONS = (
     ("inspections", "touching", "REAL"),
     ("inspections", "area", "TEXT"),
     ("inspections", "tray_check", "TEXT"),
+    ("inspections", "quality", "TEXT"),
 )
 
 
@@ -66,10 +67,54 @@ def uploaded_area():
 
 
 def area_view(records, area):
-    """Lot page content: one area's inspections, or the area choice with older unassigned inspections."""
+    """Lot page content: the latest lot label per area, and one area's inspections or the area choice
+    with older unassigned inspections."""
     area = area if area in AREAS else None
+    records = [dict(r) for r in records]
     counts = {key: sum(r["area"] == key for r in records) for key in AREAS}
-    return {"area": area, "area_counts": counts, "records": [r for r in records if r["area"] == area]}
+    return {
+        "area": area,
+        "area_counts": counts,
+        "latest": latest_lot_grades(records),
+        "records": [r for r in records if r["area"] == area],
+        "guide": lot_grade_guide(area),
+    }
+
+
+def review_form(indices, area):
+    """The inspector's lot label and note, plus a label per crop and the missed count when they chose to
+    label single beans. Returns (quality, labels, missed, note); unlabelled crops are None."""
+    quality = request.form.get("quality")
+    note = request.form.get("note", "").strip()
+    if quality not in LOT_GRADES or len(note) > 2000:
+        abort(400, "Choose a lot label and limit the note to 2,000 characters.")
+    if not request.form.get("label_beans"):
+        return quality, [None] * len(indices), None, note
+    labels = [request.form.get(f"bean_{i}") for i in indices]
+    missed = request.form.get("missed", type=int)
+    if any(label not in choices_for(area) for label in labels) or missed is None or not 0 <= missed <= 100_000:
+        abort(400, "To save bean labels, label every crop and enter how many beans the cropper missed.")
+    return quality, labels, missed, note
+
+
+def review_page(area, crops, labels):
+    """Template fields shared by the local and hosted review pages."""
+    grades = model_summary(crops)
+    labelled = [x for x in labels if x]
+    return {
+        "retake_reasons": RETAKE_REASONS,
+        "crops": crops,
+        "choices": choices_for(area),
+        "area_name": AREAS.get(area),
+        "counts": grade_sample(x for x in labelled if x in CLASS_NAMES),
+        "beans_labelled": bool(labelled),
+        "grades": grades,
+        "suggestion": suggest_lot_grade(grades),
+        "lot_grades": LOT_GRADES,
+        "guide": lot_grade_guide(area),
+        "uncertain": labelled.count("uncertain"),
+        "rejected": labelled.count("not_a_bean"),
+    }
 
 
 def analyse_tray(image, area, predictor=None, grader=None):
@@ -211,7 +256,15 @@ def create_app(database, predictor=None, password=None, grader=None):
             )
             .fetchall()
         )
-        return render_template("home.html", lots=lots)
+        graded = (
+            db()
+            .execute("SELECT id, lot, area, quality, saved AS graded FROM inspections WHERE quality IS NOT NULL")
+            .fetchall()
+        )
+        lots = [
+            {**dict(lot), "latest": latest_lot_grades(dict(r) for r in graded if r["lot"] == lot["id"])} for lot in lots
+        ]
+        return render_template("home.html", lots=lots, areas=AREAS)
 
     @app.post("/lots")
     def new_lot():
@@ -230,7 +283,11 @@ def create_app(database, predictor=None, password=None, grader=None):
         info = one("SELECT * FROM lots WHERE id=?", (lot_id,))
         records = (
             db()
-            .execute("SELECT id, created, saved, area FROM inspections WHERE lot=? ORDER BY rowid DESC", (lot_id,))
+            .execute(
+                "SELECT id, created, saved, area, quality, saved AS graded FROM inspections WHERE lot=? "
+                "ORDER BY rowid DESC",
+                (lot_id,),
+            )
             .fetchall()
         )
         return render_template(
@@ -310,7 +367,7 @@ def create_app(database, predictor=None, password=None, grader=None):
     def review(record_id):
         record = one(
             "SELECT i.id,i.lot,i.created,i.saved,i.missed,i.note,i.model,i.grade_model,i.reviewer AS by,"
-            "i.touching,i.area,i.tray_check,l.name FROM inspections i "
+            "i.touching,i.area,i.tray_check,i.quality,l.name FROM inspections i "
             "JOIN lots l ON l.id=i.lot WHERE i.id=?",
             (record_id,),
         )
@@ -323,20 +380,12 @@ def create_app(database, predictor=None, password=None, grader=None):
             .fetchall()
         )
         if request.method == "POST" and not record["saved"]:
-            labels = [request.form.get(f"bean_{crop['idx']}") for crop in crops]
-            missed = request.form.get("missed", type=int)
-            note = request.form.get("note", "").strip()
-            if (
-                any(label not in choices_for(record["area"]) for label in labels)
-                or missed is None
-                or not 0 <= missed <= 100_000
-                or len(note) > 2000
-            ):
-                abort(400, "Review each crop, enter a valid missed count and limit notes to 2,000 characters.")
+            quality, labels, missed, note = review_form([crop["idx"] for crop in crops], record["area"])
             with db():
                 locked = db().execute(
-                    "UPDATE inspections SET saved=?, missed=?, note=?, reviewer=? WHERE id=? AND saved IS NULL",
-                    (now(), missed, note, g.user.username, record_id),
+                    "UPDATE inspections SET saved=?, missed=?, note=?, reviewer=?, quality=? "
+                    "WHERE id=? AND saved IS NULL",
+                    (now(), missed, note, g.user.username, quality, record_id),
                 )
                 if locked.rowcount:
                     db().executemany(
@@ -346,18 +395,8 @@ def create_app(database, predictor=None, password=None, grader=None):
         if request.method == "POST":
             return redirect(url_for("review", record_id=record_id), code=303)
         labels = [c["reviewed"] for c in crops]
-        crops = review_crops(crops)
         return render_template(
-            "review.html",
-            r=review_context(record),
-            retake_reasons=RETAKE_REASONS,
-            crops=crops,
-            choices=choices_for(record["area"]),
-            area_name=AREAS.get(record["area"]),
-            counts=grade_sample(x for x in labels if x in CLASS_NAMES),
-            grades=model_summary(crops),
-            uncertain=labels.count("uncertain"),
-            rejected=labels.count("not_a_bean"),
+            "review.html", r=review_context(record), **review_page(record["area"], review_crops(crops), labels)
         )
 
     def record_deletion(kind, lot_id, name, records):

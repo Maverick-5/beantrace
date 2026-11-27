@@ -79,3 +79,36 @@ def get_class(name: str) -> BeanClass:
         return CLASS_BY_NAME[name]
     except KeyError as exc:
         raise ValueError(f"Unknown bean class {name!r}. Known: {', '.join(CLASS_NAMES)}") from exc
+
+
+# Lot quality: one overall label the inspector gives a tray, best to worst. It is the main record
+# of a lot in both areas; labelling single beans is optional detail underneath it.
+LOT_GRADES: tuple[str, ...] = ("excellent", "good", "fair", "poor", "reject")
+LOT_GRADE_GUIDE: dict[str | None, dict[str, str]] = {
+    "harvest": {
+        "excellent": "Even size and colour, hardly any defects, no black, sour or insect-damaged beans",
+        "good": "A few broken or immature beans, no primary defects",
+        "fair": "Noticeable defects; usable after sorting",
+        "poor": "Many defects, or black, sour or insect-damaged beans",
+        "reject": "Not fit to roast: mould, heavy insect damage or mostly defective",
+    },
+    "roast": {
+        "excellent": "Even roast colour, no quakers, burnt or broken beans",
+        "good": "Mostly even, a few quakers or broken beans",
+        "fair": "Uneven roast or noticeable quakers or burnt beans",
+        "poor": "Many under- or over-roasted beans",
+        "reject": "Not saleable: scorched, baked or mostly defective batch",
+    },
+    None: {
+        "excellent": "Hardly any defects",
+        "good": "A few minor defects",
+        "fair": "Noticeable defects; usable after sorting",
+        "poor": "Many or serious defects",
+        "reject": "Not usable",
+    },
+}
+
+
+def lot_grade_guide(area: str | None) -> dict[str, str]:
+    """What each lot label means in an area, best first."""
+    return LOT_GRADE_GUIDE.get(area, LOT_GRADE_GUIDE[None])

@@ -42,13 +42,21 @@ def test_private_hosted_upload_review_and_feed():
         lot + "/photos", data={"csrf": csrf, "upload_id": tray, "area": "harvest", "part": digest}, auth=auth
     ).location
     assert client.get("/feed", auth=auth).json["records"] == []
-    assert client.post(dest, data={"csrf": csrf, "missed": 2, "note": "First assessment"}, auth=auth).status_code == 303
-    client.post(dest, data={"csrf": csrf, "missed": 0, "note": "Retry"}, auth=auth)
+    assert (
+        client.post(dest, data={"csrf": csrf, "quality": "fair", "note": "First assessment"}, auth=auth).status_code
+        == 303
+    )
+    client.post(dest, data={"csrf": csrf, "quality": "reject", "note": "Retry"}, auth=auth)
     # A new app instance must be able to retrieve the completed review.
     client = create_cloud(store, "test", "stable-secret").test_client()
     (rid,) = client.get("/feed", auth=auth).json["records"]
     assert client.get(f"/feed/{rid}/part-0", auth=auth).data == photo
-    assert client.get(f"/feed/{rid}/review.json", auth=auth).json["missed"] == 2
+    review = client.get(f"/feed/{rid}/review.json", auth=auth).json
+    assert (
+        review["quality"] == "fair" and review["missed"] is None and review["labels"] == [None] * len(review["labels"])
+    )
+    assert "Harvesting: fair" in client.get("/", auth=auth).text
+    assert "grade-fair" in client.get(lot, auth=auth).text
     assert client.get(dest, auth=auth).status_code == 200
     with ZipFile(io.BytesIO(client.get(f"/feed/{rid}/archive-0", auth=auth).data)) as z:
         assert "manifest.json" in z.namelist()
