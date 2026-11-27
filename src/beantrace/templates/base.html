@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#004225">
   <title>{% block title %}Lot register{% endblock %} · BeanTrace</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='intake.css') }}">
@@ -12,16 +12,29 @@
   <header>
     <div class="wrap mast">
       <a class="brand" href="{{ url_for('home') }}"><img src="{{ url_for('static', filename='coffee-patrol-mark.png') }}" alt="">BeanTrace</a>
+      {% if current %}<a class="avatar" href="{{ url_for('account') }}" aria-label="Your account: {{ current.name }}, {{ current.role }}">{{ current.name.split()[:2]|map('first')|join|upper }}</a>{% endif %}
       <div class="mast-actions">
-        {% if current %}{% if current.is_operator %}<span class="who">{{ current.name }} · {{ current.role }}</span>{% else %}<a class="who mast-link" href="{{ url_for('account_password') }}" title="Change password">{{ current.name }} · {{ current.role }}</a>{% endif %}
+        {% if current %}<a class="who mast-link" href="{{ url_for('account') }}" title="Your account">{{ current.name }} · {{ current.role }}</a>
+        {% if can_inspect %}<a class="mast-link capture-link" href="{{ url_for('capture') }}">Capture</a>{% endif %}
         {% if is_admin %}<a class="mast-link" href="{{ url_for('admin_users') }}">Users</a>{% endif %}
         <form method="post" action="{{ url_for('logout') }}">
           <input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="sign-out">Sign out</button>
-        </form>{% else %}<span>Roastery intake</span>{% endif %}
+        </form>{% else %}<a class="mast-link capture-link" href="{{ url_for('capture') }}">Capture</a><span>Roastery intake</span>{% endif %}
       </div>
     </div>
     {% block masthead %}{% endblock %}
   </header>
   <main class="wrap" id="main">{% block body %}{% endblock %}</main>
+  {% set tab = {'capture': 'capture', 'admin_users': 'users', 'admin_decide': 'users', 'account': 'account', 'account_password': 'account'}.get(request.endpoint, 'lots') %}
+  <nav class="tabbar" aria-label="Main">
+    <a class="tab" href="{{ url_for('home') }}"{% if tab == 'lots' %} aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 4l8 3.5-8 3.5-8-3.5Z"/><path d="m4 12 8 3.5 8-3.5"/><path d="m4 16.5 8 3.5 8-3.5"/></svg><span>Lots</span></a>
+    {% if can_inspect %}<a class="tab tab-capture" href="{{ url_for('capture') }}"{% if tab == 'capture' %} aria-current="page"{% endif %}>
+      <span class="fab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.2l1.5-2h5.6l1.5 2h2.2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5v-9Z"/><circle cx="12" cy="12.8" r="3.4"/></svg></span><span>Capture</span></a>{% endif %}
+    {% if is_admin %}<a class="tab" href="{{ url_for('admin_users') }}"{% if tab == 'users' %} aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3"/><path d="M3.5 19c.6-3 2.8-4.8 5.5-4.8s4.9 1.8 5.5 4.8"/><path d="M15.5 5.8a3 3 0 0 1 0 5.4"/><path d="M17 14.4c2 .5 3.2 2.1 3.5 4.6"/></svg><span>Users</span></a>{% endif %}
+    {% if current %}<a class="tab" href="{{ url_for('account') }}"{% if tab == 'account' %} aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="10" r="2.8"/><path d="M6.6 18.2c1-2.2 3-3.4 5.4-3.4s4.4 1.2 5.4 3.4"/></svg><span>Account</span></a>{% endif %}
+  </nav>
 </body>
 </html>

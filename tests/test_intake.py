@@ -423,3 +423,21 @@ def test_model_lot_label_follows_its_tray_calls(tmp_path):
     expected = next(grade for grade, limit in LOT_GRADE_LIMITS if 1 / found <= limit)  # one defect in the tray
     assert f"1 of {found} beans it called with confidence look defective" in page and "Low confidence" not in page
     assert re.search(rf'value="{expected}" required checked', page)
+
+
+def test_capture_files_a_phone_photo_under_a_new_or_recorded_lot(tmp_path):
+    client = create_app(tmp_path / "intake.db").test_client()
+    csrf, lot = open_lot(client)  # "Delivery 17" already exists
+    page = client.get("/capture").text
+    assert 'capture="environment"' in page and 'data-chunked="false"' in page
+    assert '<option value="Delivery 17">' in page and "1 recorded lot." in page
+    assert "Capture</a>" in client.get("/").text and "Capture a tray" in client.get("/").text
+    existing = client.post("/capture/lot", data={"csrf": csrf, "name": "Delivery 17"}).json
+    assert existing["photos"] == lot + "/photos"
+    assert client.post("/capture/lot", data={"csrf": "wrong", "name": "Delivery 18"}).status_code == 403
+    new = client.post("/capture/lot", data={"csrf": csrf, "name": "Delivery 18"}).json
+    assert new["photos"] != existing["photos"] and "Delivery 18" in client.get("/").text
+    form = {"csrf": csrf, "upload_id": uuid.uuid4().hex, "area": "harvest"}
+    review = client.post(new["photos"], data={**form, "photo": (io.BytesIO(encoded_photo()), "IMG_0001.jpg")})
+    assert review.status_code == 303 and "Label this lot" in client.get(review.location).text
+    assert "Delivery 18 · Harvesting" in client.get(review.location).text

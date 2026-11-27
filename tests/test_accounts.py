@@ -358,3 +358,77 @@ def test_only_admins_can_delete_and_deletion_removes_all_blobs(cloud):
     assert not [k for k in store if k.startswith(("lots/", "trays/", "parts/"))]
     (record,) = [json.loads(v) for k, v in store.items() if k.startswith("deletions/")]
     assert record["name"] == "Test lot" and record["by"] == "roaster" and record["records"] == [f"{lot_id}.{tray}"]
+
+
+def test_people_keep_their_own_details_up_to_date(cloud):
+    store, app, admin = cloud
+    viewer = approved(app, admin, "kamala")
+    page = viewer.get("/account")
+    assert page.status_code == 200 and 'value="Kamala"' in page.text and "role <b>viewer</b>" in page.text
+    assert 'href="/account"' in viewer.get("/").text.split("</header>")[0]
+    token = csrf(page)
+    details = {"csrf": token, "name": "Kamala Perera", "title": "Head roaster", "email": "Kamala@Example.com"}
+    details |= {"phone": "+94 77 123 4567", "default_area": "roast"}
+    for field, value, message in [
+        ("name", "", "Enter your name"),
+        ("email", "not-an-address", "email address"),
+        ("phone", "call me", "phone number"),
+        ("default_area", "cellar", "Choose an area"),
+    ]:
+        response = viewer.post("/account", data={**details, field: value})
+        assert response.status_code == 400 and message in response.text
+    assert viewer.post("/account", data=details).location == "/account?notice=saved"
+    saved = viewer.get("/account?notice=saved").text
+    assert "Your details are saved" in saved and 'value="kamala@example.com"' in saved
+    assert "Kamala Perera · viewer" in viewer.get("/").text  # the header uses the new name
+    users = admin.get("/admin/users").text
+    assert (
+        "Head roaster" in users and 'href="mailto:kamala@example.com"' in users and 'href="tel:+94771234567"' in users
+    )
+    assert viewer.post("/account", data={**details, "title": ""}).status_code == 303
+    assert len(store.keys(f"users/{user_id('kamala')}/profile/")) == 2  # every edit is kept
+    assert "Head roaster" not in admin.get("/admin/users").text
+    assert viewer.get("/capture").status_code == 403  # editing your details needs no inspector role
+
+
+def test_operator_details_and_preferred_area_reach_the_capture_page(cloud):
+    _, app, admin = cloud
+    page = admin.get("/account")
+    assert "set in the deployment settings" in page.text and "Change your password" not in page.text
+    form = {"csrf": csrf(page), "name": "Estate office", "title": "", "email": "", "phone": "", "default_area": "roast"}
+    assert admin.post("/account", data=form).status_code == 303
+    capture = admin.get("/capture").text
+    assert "Estate office · admin" in capture
+    assert re.search(r'value="roast" required checked', capture) and not re.search(
+        r'value="harvest"[^>]*checked', capture
+    )
+
+
+def test_reset_password_comes_before_editing_details(cloud):
+    _, app, admin = cloud
+    approved(app, admin, "resetfirst")
+    page = admin.get("/admin/users")
+    reset = admin.post(f"/admin/users/{user_id('resetfirst')}", data={"csrf": csrf(page), "action": "reset"})
+    temporary = re.search(r'<p class="temporary"><code>([^<]+)</code>', reset.text)[1]
+    user = app.test_client()
+    sign_in(user, "resetfirst", temporary)
+    assert user.get("/account").location == "/account/password"
+
+
+def test_phone_tab_bar_follows_role_and_page(cloud):
+    _, app, admin = cloud
+
+    def tabs(page):
+        bar = page.text.split('<nav class="tabbar"', 1)[1].split("</nav>", 1)[0]
+        names = re.findall(r"<span>(\w+)</span></a>", bar)
+        current = re.search(r'aria-current="page">.*?<span>(\w+)</span></a>', bar, re.S)[1]
+        return names, current
+
+    viewer = approved(app, admin, "tabviewer")
+    assert tabs(viewer.get("/")) == (["Lots", "Account"], "Lots")
+    assert tabs(viewer.get("/account")) == (["Lots", "Account"], "Account")
+    assert 'class="avatar" href="/account" aria-label="Your account: Tabviewer, viewer">T<' in viewer.get("/").text
+    inspector = approved(app, admin, "tabinspector", "inspector")
+    assert tabs(inspector.get("/capture")) == (["Lots", "Capture", "Account"], "Capture")
+    assert tabs(admin.get("/admin/users")) == (["Lots", "Capture", "Users", "Account"], "Users")
+    assert "Sign out" in viewer.get("/account").text  # phones hide the header's sign-out button

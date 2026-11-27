@@ -16,7 +16,8 @@
 {% if loop.index0 == pending|length and pending|length != users|length %}<h2>All accounts</h2>{% endif %}
 <form class="user-row panel" method="post" action="{{ url_for('admin_decide', uid=u.uid) }}">
   <input type="hidden" name="csrf" value="{{ session.csrf }}">
-  <div class="user-who"><strong>{{ u.name }}</strong><span>{{ u.username }} · requested {{ u.requested }} · {{ u.created[:10] }}</span>
+  <div class="user-who"><strong>{{ u.name }}{% if u.title %} <span class="user-title">· {{ u.title }}</span>{% endif %}</strong><span>{{ u.username }} · requested {{ u.requested }} · {{ u.created[:10] }}</span>
+    {% if u.email or u.phone %}<span class="user-contact">{% if u.email %}<a href="mailto:{{ u.email }}">{{ u.email }}</a>{% endif %}{% if u.email and u.phone %} · {% endif %}{% if u.phone %}<a href="tel:{{ u.phone|replace(' ', '') }}">{{ u.phone }}</a>{% endif %}</span>{% endif %}
     <span class="status status-{{ u.status }}">{{ u.status }}{% if u.must_change %} · password reset pending{% endif %}{% if u.role %} · {{ u.role }}{% endif %}{% if u.decided_by %} · by {{ u.decided_by }} {{ u.decided_at[:10] }}{% endif %}</span></div>
   {% if current.uid == u.uid %}<p class="user-self">Your own account. Another admin can change it.</p>
   {% else %}<div class="user-actions">

@@ -242,3 +242,25 @@ def test_hosted_areas_are_recorded_and_kept_apart():
     page = reopened.get(record, auth=auth)
     assert page.status_code == 200 and "Roasting" not in page.text and "got no model call" not in page.text
     assert f'href="{lot}"' in page.text
+
+
+def test_hosted_capture_opens_or_creates_the_lot_then_takes_the_photo_in_parts():
+    store = MemoryStore()
+    client = create_cloud(store, "test", "stable-secret").test_client()
+    auth = ("roaster", "test")
+    page = client.get("/capture", auth=auth)
+    assert 'data-chunked="true"' in page.text and "0 recorded lots" in page.text
+    csrf = re.search('name="csrf" value="([^"]+)', page.text)[1]
+    assert client.post("/capture/lot", data={"csrf": csrf, "name": " "}, auth=auth).status_code == 400
+    created = client.post("/capture/lot", data={"csrf": csrf, "name": "Estate 3"}, auth=auth).json
+    lot = created["lot"]
+    assert created["photos"] == f"/lots/{lot}/photos" and store.read(f"lots/{lot}") == b"Estate 3"
+    again = client.post("/capture/lot", data={"csrf": csrf, "name": "Estate 3"}, auth=auth).json
+    assert again["lot"] == lot and len(store.keys("lots/")) == 1
+    assert '<option value="Estate 3">' in client.get("/capture", auth=auth).text
+    photo = cv2.imencode(".png", np.full((200, 200, 3), 235, np.uint8))[1].tobytes()
+    tray = "e" * 32
+    digest = client.post(f"/lots/{lot}/parts/{tray}/0", data=photo, headers={"X-CSRF-Token": csrf}, auth=auth).json
+    form = {"csrf": csrf, "upload_id": tray, "area": "roast", "part": digest["digest"]}
+    review = client.post(created["photos"], data=form, auth=auth).location
+    assert review == f"/inspections/{lot}.{tray}" and store.read(f"trays/{lot}/{tray}/area") == b"roast"
