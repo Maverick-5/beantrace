@@ -1,19 +1,27 @@
+{% from 'icons.html' import icon %}
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#004225">
+  <meta name="theme-color" content="#123f32">
   <title>{% block title %}Lot register{% endblock %} · BeanTrace</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='intake.css') }}">
+  <link rel="icon" href="{{ url_for('static', filename='coffee-patrol-mark.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='workspace.css') }}">
 </head>
-<body>
+<body class="{{ 'sample' if sample else 'workspace' }}">
+  {% set register_url = url_for('demo.index') if sample else url_for('home') %}
   <a class="skip" href="#main">Skip to content</a>
   <header>
     <div class="wrap mast">
-      <a class="brand" href="{{ url_for('home') }}"><img src="{{ url_for('static', filename='coffee-patrol-mark.png') }}" alt="">BeanTrace</a>
+      <a class="brand" href="{{ register_url }}"><img src="{{ url_for('static', filename='coffee-patrol-mark.png') }}" alt="">BeanTrace</a>
+      {% if sample %}
+      <div class="sample-nav"><span>Sample data</span><a href="{{ url_for('login') }}">{{ 'Overview' if config.SAMPLE_ONLY else 'Sign in' }} {{ icon('arrow') }}</a></div>
+      {% else %}
       {% if current %}<a class="avatar" href="{{ url_for('account') }}" aria-label="Your account: {{ current.name }}, {{ current.role }}">{{ current.name.split()[:2]|map('first')|join|upper }}</a>{% endif %}
       <div class="mast-actions">
+        <a class="mast-link" href="{{ register_url }}">Lots</a>
         {% if current %}<a class="who mast-link" href="{{ url_for('account') }}" title="Your account">{{ current.name }} · {{ current.role }}</a>
         {% if can_inspect %}<a class="mast-link capture-link" href="{{ url_for('capture') }}">Capture</a>{% endif %}
         {% if is_admin %}<a class="mast-link" href="{{ url_for('admin_users') }}">Users</a>{% endif %}
@@ -21,10 +29,12 @@
           <input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="sign-out">Sign out</button>
         </form>{% else %}<a class="mast-link capture-link" href="{{ url_for('capture') }}">Capture</a><span>Roastery intake</span>{% endif %}
       </div>
+      {% endif %}
     </div>
     {% block masthead %}{% endblock %}
   </header>
   <main class="wrap" id="main">{% block body %}{% endblock %}</main>
+  {% if not sample %}
   {% set tab = {'capture': 'capture', 'admin_users': 'users', 'admin_decide': 'users', 'account': 'account', 'account_password': 'account'}.get(request.endpoint, 'lots') %}
   <nav class="tabbar" aria-label="Main">
     <a class="tab" href="{{ url_for('home') }}"{% if tab == 'lots' %} aria-current="page"{% endif %}>
@@ -36,5 +46,6 @@
     {% if current %}<a class="tab" href="{{ url_for('account') }}"{% if tab == 'account' %} aria-current="page"{% endif %}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="10" r="2.8"/><path d="M6.6 18.2c1-2.2 3-3.4 5.4-3.4s4.4 1.2 5.4 3.4"/></svg><span>Account</span></a>{% endif %}
   </nav>
+  {% endif %}
 </body>
 </html>

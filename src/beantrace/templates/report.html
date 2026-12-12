@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from 'delivery.html' import info %}
+{% block title %}{{ lot.name }} · Lot report{% endblock %}
+{% block body %}
+<div class="report-tools">
+  <a class="back" href="{{ register_url if sample else url_for('lot', lot_id=lot.id) }}">{{ 'Sample lots' if sample else 'Lot details' }}</a>
+  <button type="button" class="button solid" onclick="window.print()">{{ icon('print') }} Print or save PDF</button>
+</div>
+<article class="report panel">
+  <div class="lot-head">
+    <div>
+      <p class="eyebrow">BeanTrace · {{ 'Sample ' if sample }}lot report</p>
+      <h1>{{ lot.name }}</h1>
+      <p class="muted">{{ 'Fictional delivery for demonstration.' if sample else 'Scan to reopen this lot in BeanTrace.' }}</p>
+    </div>
+    <img class="report-qr" src="{{ url_for('demo.qr', key=lot.id) if sample else url_for('qr', lot_id=lot.id) }}" alt="QR for {{ lot.name }}">
+  </div>
+  {{ info(fields, details) }}
+  <h2>Latest quality labels</h2>
+  <div class="areas">
+    {% for key, label in areas.items() %}{% set grade = latest.get(key) %}
+    <div class="area">
+      <strong>{{ label }}</strong>
+      {% if grade %}<b class="grade-badge grade-{{ grade.grade }}">{{ grade.grade|capitalize }}</b>
+        <small>Reviewed {{ grade.graded|grade_date }}</small>
+      {% else %}<span>No label yet</span>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <h2>Inspection history</h2>
+  {% for r in records %}
+  <section class="event">
+    <div class="event-head">
+      <strong>{% if not sample %}<a href="{{ url_for('review', record_id=r.id) }}">{% endif %}{{ areas.get(r.area, 'Unassigned') }} · {{ r.created[:10] }} {{ r.created[11:16] }} UTC{% if not sample %}</a>{% endif %}</strong>
+      {% if r.quality %}<b class="grade-badge grade-{{ r.quality }}">{{ r.quality|capitalize }}</b>{% elif r.saved %}Saved without label{% else %}Awaiting review{% endif %}
+    </div>
+    {% if r.saved %}<small>Reviewed{% if r.by %} by {{ r.by }}{% endif %}{% if r.graded %} on {{ r.graded|grade_date }}{% endif %}
+      {% if r.model_quality %} · {{ 'Confirmed model label' if r.quality == r.model_quality else 'Changed from ' ~ r.model_quality }}{% else %} · Reviewer only{% endif %}</small>{% endif %}
+    {% if r.note %}<p class="note">{{ r.note }}</p>{% endif %}
+  </section>
+  {% else %}<p class="muted">No inspections for this delivery yet.</p>{% endfor %}
+</article>
+{% endblock %}

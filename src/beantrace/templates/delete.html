@@ -6,7 +6,7 @@
 <form class="panel danger narrow" method="post">
   <input type="hidden" name="csrf" value="{{ session.csrf }}">
   {% if kind == 'lot' %}
-  <p>This permanently removes lot <b>{{ name }}</b>{% if count %} and its {{ count }} inspection{{ '' if count == 1 else 's' }}: every tray photo, crop, label and note{% endif %}. Printed QR labels for this lot will stop working.</p>
+  <p>This permanently removes lot <b>{{ name }}</b>{% if count %} and its {{ count }} inspection{{ '' if count == 1 else 's' }}: every tray photo, crop, label and note{% endif %}. This also removes the delivery details. Printed QR labels for this lot will stop working.</p>
   {% else %}
   <p>This permanently removes the inspection of lot <b>{{ name }}</b> from {{ created[:10] }} {{ created[11:19] }} UTC: its tray photo, crops, labels and note. The lot itself stays.</p>
   {% endif %}

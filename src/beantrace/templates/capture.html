@@ -3,7 +3,7 @@
 {% block body %}
 <a class="back" href="{{ url_for('home') }}">Lot register</a>
 <h1>Capture a tray</h1>
-<p>Photograph the tray, then file it under a recorded lot or a new one.</p>
+<p>Choose a photo and a lot. {% if config.BEAN_GRADING %}You’ll review any suggested grade before saving.{% else %}You’ll grade the tray manually after upload.{% endif %}</p>
 <noscript><p class="panel touching">This page needs JavaScript. Open the lot from the register and upload the photo there instead.</p></noscript>
 <form id="capture" class="capture" method="post" action="{{ url_for('capture_lot') }}" data-chunked="{{ 'true' if cloud else 'false' }}" novalidate>
   <input type="hidden" name="csrf" value="{{ session.csrf }}">

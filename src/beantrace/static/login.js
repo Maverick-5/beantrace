@@ -4,6 +4,6 @@ reveal.hidden = false;
 reveal.addEventListener('click', () => {
   const show = password.type === 'password';
   password.type = show ? 'text' : 'password';
-  reveal.textContent = show ? 'Hide' : 'Show';
+  reveal.classList.toggle('revealed', show);
   reveal.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
 });

@@ -21,7 +21,9 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from . import accounts
 from .classes import AREAS, CLASS_NAMES, LOT_GRADES, area_labels, lot_grade_guide
+from .demo import demo
 from .grade import assess_lot, grade_sample, latest_lot_grades, model_summary, review_crops
+from .register import FIELDS, details_for, grade_date, register_page, report_page, save_details
 from .segment import RETAKE_REASONS, check_tray, find_background, find_beans
 
 SCHEMA = """
@@ -96,6 +98,7 @@ def area_view(records, area):
     return {
         "area": area,
         "area_counts": counts,
+        "drafts": [r for r in records if not r["saved"] and r["area"]],
         "latest": latest_lot_grades(reversed(records)),  # records come newest first
         "records": [r for r in records if r["area"] == area],
         "guide": lot_grade_guide(area),
@@ -257,8 +260,12 @@ def create_app(database, predictor=None, password=None, grader=None):
         if "db" in g:
             g.db.close()
 
+    store = SqliteKV(database)
+    app.add_template_filter(grade_date)
+    app.config["BEAN_GRADING"] = grader is not None
     if password:
-        accounts.install(app, SqliteKV(database), password, secret)
+        app.register_blueprint(demo)
+        accounts.install(app, store, password, secret)
     else:
         accounts.install_open(app)
 
@@ -277,26 +284,11 @@ def create_app(database, predictor=None, password=None, grader=None):
 
     @app.get("/")
     def home():
-        lots = (
-            db()
-            .execute(
-                "SELECT l.*, count(i.id) AS n FROM lots l LEFT JOIN inspections i ON i.lot=l.id "
-                "GROUP BY l.id ORDER BY l.created DESC, l.rowid DESC"
-            )
-            .fetchall()
+        lots = db().execute("SELECT id, name FROM lots ORDER BY created DESC, rowid DESC")
+        rows = db().execute(
+            "SELECT id, lot, area, quality, model_quality, saved, saved AS graded FROM inspections ORDER BY rowid"
         )
-        graded = (
-            db()
-            .execute(
-                "SELECT id, lot, area, quality, model_quality, saved AS graded FROM inspections "
-                "WHERE quality IS NOT NULL ORDER BY rowid"
-            )
-            .fetchall()
-        )
-        lots = [
-            {**dict(lot), "latest": latest_lot_grades(dict(r) for r in graded if r["lot"] == lot["id"])} for lot in lots
-        ]
-        return render_template("home.html", lots=lots, areas=AREAS)
+        return register_page(lots, rows, store=store)
 
     def open_or_create_lot(name):
         with db():
@@ -320,6 +312,21 @@ def create_app(database, predictor=None, password=None, grader=None):
         lot_id = open_or_create_lot(lot_name_field())
         return {"lot": lot_id, "photos": url_for("upload", lot_id=lot_id)}
 
+    @app.post("/lots/<lot_id>/details")
+    def edit_details(lot_id):
+        one("SELECT id FROM lots WHERE id=?", (lot_id,))
+        return save_details(store, lot_id)
+
+    @app.get("/lots/<lot_id>/report")
+    def report(lot_id):
+        info = one("SELECT id, name FROM lots WHERE id=?", (lot_id,))
+        rows = db().execute(
+            "SELECT id, created, saved, area, quality, model_quality, saved AS graded, reviewer AS by, note "
+            "FROM inspections WHERE lot=? ORDER BY rowid DESC",
+            (lot_id,),
+        )
+        return report_page(info, rows, details_for(store, lot_id))
+
     @app.get("/lots/<lot_id>")
     def lot(lot_id):
         info = one("SELECT * FROM lots WHERE id=?", (lot_id,))
@@ -335,6 +342,8 @@ def create_app(database, predictor=None, password=None, grader=None):
         return render_template(
             "lot.html",
             lot=info,
+            details=details_for(store, lot_id),
+            fields=FIELDS,
             areas=AREAS,
             upload_id=uuid.uuid4().hex,
             **area_view(records, request.args.get("area")),
@@ -457,6 +466,8 @@ def create_app(database, predictor=None, password=None, grader=None):
         with db():
             db().execute("DELETE FROM crops WHERE inspection IN (SELECT id FROM inspections WHERE lot=?)", (lot_id,))
             db().execute("DELETE FROM inspections WHERE lot=?", (lot_id,))
+            prefix = f"details/{lot_id}/"
+            db().execute("DELETE FROM kv WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
             db().execute("DELETE FROM lots WHERE id=?", (lot_id,))
         return redirect(url_for("home", notice="deleted"), 303)
 

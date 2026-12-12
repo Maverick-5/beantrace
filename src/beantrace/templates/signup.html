@@ -1,50 +1,32 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#004225">
-  <title>Request an account · BeanTrace</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='intake.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='login.css') }}">
-</head>
-<body class="login-page">
-  <main class="login-layout">
-    <div class="estate">
-      <div class="brand"><img alt="" src="{{ url_for('static', filename='coffee-patrol-mark.png') }}">BeanTrace</div>
-      <div class="estate-title">Roastery intake</div>
-    </div>
-    <section class="login-sheet" aria-labelledby="sign-up-title">
-      <form method="post" class="login-form" action="{{ url_for('signup') }}">
-        <h1 id="sign-up-title">Request access</h1>
-        <p class="login-intro">An admin approves each account and sets what it can do.</p>
-        {% if error %}<p class="login-error" role="alert">{{ error }}</p>{% endif %}
-        <input type="hidden" name="csrf" value="{{ session.csrf }}">
-        <label for="name">Your name</label>
-        <input id="name" name="name" value="{{ form.name|default('') }}" autocomplete="name" maxlength="80" required>
-        <label for="username">Username</label>
-        <input id="username" name="username" value="{{ form.username|default('') }}" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[a-z0-9][a-z0-9._\-]{2,39}" maxlength="40" aria-describedby="username-hint" required>
-        <small id="username-hint">3 to 40 lowercase letters, digits, dots, dashes or underscores.</small>
-        <label for="password">Password</label>
-        <div class="password-field">
-          <input id="password" name="password" type="password" autocomplete="new-password" minlength="10" aria-describedby="password-hint" required>
-          <button id="reveal" hidden type="button" aria-controls="password" aria-label="Show password">Show</button>
-        </div>
-        <small id="password-hint">At least 10 characters.</small>
-        <label for="confirm">Confirm password</label>
-        <input id="confirm" name="confirm" type="password" autocomplete="new-password" minlength="10" required>
-        <fieldset class="access">
-          <legend>Access you need</legend>
-          <label class="choice"><input type="radio" name="requested" value="viewer" {{ 'checked' if form.requested != 'inspector' }}>
-            <span><b>View</b> lots, tray photos and saved inspections</span></label>
-          <label class="choice"><input type="radio" name="requested" value="inspector" {{ 'checked' if form.requested == 'inspector' }}>
-            <span><b>Inspect</b> trays: check each bean and correct the model’s picks</span></label>
-        </fieldset>
-        <button class="login-submit" type="submit">Send request <span aria-hidden="true">→</span></button>
-        <p class="login-switch">Already approved? <a href="{{ url_for('login') }}">Sign in</a></p>
-      </form>
-    </section>
-  </main>
-  <script src="{{ url_for('static', filename='login.js') }}" defer></script>
-</body>
-</html>
+{% extends 'auth.html' %}
+{% block title %}Request an account{% endblock %}
+{% block form %}
+<form method="post" class="login-form" action="{{ url_for('signup') }}">
+  <h1 id="auth-title">Request access</h1>
+  <p class="login-intro">An admin approves each account and sets what it can do.</p>
+  {% if error %}<p class="login-error" role="alert">{{ error }}</p>{% endif %}
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <label for="name">Your name</label>
+  <input id="name" name="name" value="{{ form.name|default('') }}" autocomplete="name" maxlength="80" required>
+  <label for="username">Username</label>
+  <input id="username" name="username" value="{{ form.username|default('') }}" placeholder="Enter your username" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[a-z0-9][a-z0-9._\-]{2,39}" maxlength="40" aria-describedby="username-hint" required>
+  <small id="username-hint">3 to 40 lowercase letters, digits, dots, dashes or underscores.</small>
+  <label for="password">Password</label>
+  <div class="password-field">
+    <input id="password" name="password" type="password" autocomplete="new-password" minlength="10" aria-describedby="password-hint" required>
+    <button id="reveal" hidden type="button" aria-controls="password" aria-label="Show password">{{ icon("eye") }}</button>
+  </div>
+  <small id="password-hint">At least 10 characters.</small>
+  <label for="confirm">Confirm password</label>
+  <input id="confirm" name="confirm" type="password" autocomplete="new-password" minlength="10" required>
+  <fieldset class="access">
+    <legend>Access you need</legend>
+    <label class="choice"><input type="radio" name="requested" value="viewer" {{ 'checked' if form.requested != 'inspector' }}>
+      <span><b>View</b> lots, tray photos and saved inspections</span></label>
+    <label class="choice"><input type="radio" name="requested" value="inspector" {{ 'checked' if form.requested == 'inspector' }}>
+      <span><b>Inspect</b> trays and review quality labels</span></label>
+  </fieldset>
+  <button class="login-submit" type="submit">Send request {{ icon("arrow") }}</button>
+  <p class="login-switch">Already approved? <a href="{{ url_for('login') }}">Sign in</a></p>
+</form>
+{% endblock %}

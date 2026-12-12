@@ -6,7 +6,6 @@ import json
 import os
 import re
 import uuid
-from collections import Counter
 from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -26,7 +25,8 @@ except ImportError:  # tests and local tools run without the Vercel SDK
 
 from . import accounts
 from .classes import AREAS, LOT_GRADES
-from .grade import assess_lot, latest_lot_grades, model_summary, review_crops
+from .demo import demo, preview_app
+from .grade import assess_lot, model_summary, review_crops
 from .intake import (
     analyse_tray,
     area_view,
@@ -40,6 +40,7 @@ from .intake import (
     review_page,
     uploaded_area,
 )
+from .register import FIELDS, details_for, grade_date, register_page, report_page, save_details
 from .segment import square_pad
 
 ID = re.compile(r"[a-f0-9]{32}")
@@ -145,6 +146,9 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
     if not password or not secret:
         raise ValueError("Hosted intake requires an operator password and a session key")
     app = Flask(__name__)
+    app.register_blueprint(demo)
+    app.add_template_filter(grade_date)
+    app.config["BEAN_GRADING"] = grader is not None
     app.config.update(
         SECRET_KEY=secret,
         MAX_CONTENT_LENGTH=4_000_000,
@@ -214,7 +218,7 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
                     "model_quality": model,
                 }
         rows = []
-        for key in files:
+        for key in sorted(files):
             if key.endswith("/tray.zip"):
                 _, lot, tray, _ = key.split("/")
                 rid = lot + "." + tray
@@ -224,14 +228,9 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
 
     @app.get("/")
     def home():
-        rows = listing()
-        counts = Counter(r["lot"] for r in rows)
-        lots = []
-        for key in store.keys("lots/"):
-            lot = key.split("/")[-1]
-            latest = latest_lot_grades(r for r in rows if r["lot"] == lot)
-            lots.append({"id": lot, "name": lot_name(lot), "n": counts[lot], "latest": latest})
-        return render_template("home.html", lots=sorted(lots, key=lambda item: item["name"]), areas=AREAS)
+        ids = [key.split("/")[-1] for key in store.keys("lots/")]
+        lots = [{"id": lot, "name": lot_name(lot)} for lot in ids]
+        return register_page(sorted(lots, key=lambda item: item["name"]), listing(), store=store)
 
     def open_or_create_lot(name):
         lot_id = hashlib.sha256(name.encode()).hexdigest()[:32]
@@ -253,17 +252,36 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
         lot_id = open_or_create_lot(lot_name_field())
         return {"lot": lot_id, "photos": url_for("upload", lot_id=lot_id)}
 
-    @app.get("/lots/<lot_id>")
-    def lot(lot_id):
-        name = lot_name(lot_id)
+    @app.post("/lots/<lot_id>/details")
+    def edit_details(lot_id):
+        lot_name(lot_id)
+        return save_details(store, lot_id)
+
+    def history(lot_id, *, include_reviews=False):
         rows = listing(lot_id)
         for row in rows:
             key = record_key(row["id"])
             row["created"] = require(key + "/created").decode()
             row["area"] = row["area"] or (store.read(key + "/area") or b"").decode() or None
-        rows.sort(key=lambda r: r["created"], reverse=True)
+            if include_reviews and row["saved"]:
+                decision = json.loads(require(key + "/review.json"))
+                row.update({field: decision.get(field) for field in ("by", "note", "quality", "model_quality")})
+                row["graded"] = decision.get("saved")
+        return sorted(rows, key=lambda r: r["created"], reverse=True)
+
+    @app.get("/lots/<lot_id>/report")
+    def report(lot_id):
+        info = {"id": lot_id, "name": lot_name(lot_id)}
+        return report_page(info, history(lot_id, include_reviews=True), details_for(store, lot_id))
+
+    @app.get("/lots/<lot_id>")
+    def lot(lot_id):
+        name = lot_name(lot_id)
+        rows = history(lot_id)
         return render_template(
             "lot.html",
+            details=details_for(store, lot_id),
+            fields=FIELDS,
             lot={"id": lot_id, "name": name},
             areas=AREAS,
             **area_view(rows, request.args.get("area")),
@@ -368,7 +386,12 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
                 "delete.html", kind="lot", name=name, count=len(records), back=url_for("lot", lot_id=lot_id)
             )
         record_deletion("lot", lot_id, name, records)
-        store.delete(store.keys(f"trays/{lot_id}/") + store.keys(f"parts/{lot_id}/") + [f"lots/{lot_id}"])
+        store.delete(
+            store.keys(f"trays/{lot_id}/")
+            + store.keys(f"parts/{lot_id}/")
+            + store.keys(f"details/{lot_id}/")
+            + [f"lots/{lot_id}"]
+        )
         archive.cache_clear()
         return redirect(url_for("home", notice="deleted"), 303)
 
@@ -425,8 +448,14 @@ def bundled_bean_model():
 
 
 def from_environment():
+    # Credentials are production-only on the pilot. Never connect a demo to the shared Blob store.
+    if os.environ.get("VERCEL_ENV") == "preview" and not (
+        os.environ.get("BEANTRACE_PASSWORD") and os.environ.get("BEANTRACE_SESSION_KEY")
+    ):
+        return preview_app()
     grader = None
-    path = bundled_bean_model()
+    # Leave stored model assessments intact. New trays can be reviewed manually.
+    path = None if os.environ.get("BEANTRACE_MANUAL_ONLY") == "1" else bundled_bean_model()
     if path:
         from .predict import OnnxGradeModel
 
