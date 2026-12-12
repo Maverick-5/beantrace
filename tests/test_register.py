@@ -107,3 +107,30 @@ def test_manual_hosted_mode_skips_checkpoint(monkeypatch):
     app = cloud.from_environment()
     assert app.config["BEAN_GRADING"] is False
     assert "grade the tray manually" in app.test_client().get("/capture", auth=("roaster", "test")).text
+
+
+def test_unconfigured_preview_only_serves_examples(monkeypatch):
+    monkeypatch.setenv("VERCEL_ENV", "preview")
+    monkeypatch.delenv("BEANTRACE_PASSWORD", raising=False)
+    monkeypatch.delenv("BEANTRACE_SESSION_KEY", raising=False)
+    monkeypatch.setattr(cloud, "PrivateBlobs", lambda: pytest.fail("preview initialised private storage"))
+    monkeypatch.setattr(cloud, "bundled_bean_model", lambda: pytest.fail("preview looked for model"))
+    client = cloud.from_environment().test_client()
+    assert "Open sample lots" in client.get("/").text
+    assert 'type="password"' not in client.get("/login").text
+    assert "Request access" not in client.get("/demo").text
+    assert "Hilltop Gardens" in client.get("/demo/lots/kandy").text
+    assert client.get("/demo/lots/kandy/qr.png").mimetype == "image/png"
+    for path in ("/signup", "/admin/users", "/capture", "/lots/test", "/account", "/feed"):
+        assert client.get(path).status_code == 404
+    assert client.post("/login").status_code == 405
+    assert client.post("/lots").status_code == 404
+
+
+def test_missing_production_credentials_never_allow_open_access(monkeypatch):
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.delenv("BEANTRACE_PASSWORD", raising=False)
+    monkeypatch.setattr(cloud, "PrivateBlobs", MemoryStore)
+    monkeypatch.setattr(cloud, "bundled_bean_model", lambda: None)
+    with pytest.raises(KeyError, match="BEANTRACE_PASSWORD"):
+        cloud.from_environment()

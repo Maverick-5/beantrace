@@ -19,7 +19,7 @@
     <button class="button outline" type="button" id="open-lot" hidden>{{ icon('plus') }} Open or create lot</button>
     <a class="button solid" href="{{ url_for('capture') }}">{{ icon('camera') }} Capture a tray</a>
   </div>
-  {% elif sample %}<a class="button solid" href="{{ url_for('signup') }}">Request access {{ icon('arrow') }}</a>{% endif %}
+  {% elif sample and not config.SAMPLE_ONLY %}<a class="button solid" href="{{ url_for('signup') }}">Request access {{ icon('arrow') }}</a>{% endif %}
 </div>
 {% if can_inspect and not sample %}
 <div id="lot-form">

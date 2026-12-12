@@ -25,7 +25,7 @@ except ImportError:  # tests and local tools run without the Vercel SDK
 
 from . import accounts
 from .classes import AREAS, LOT_GRADES
-from .demo import demo
+from .demo import demo, preview_app
 from .grade import assess_lot, model_summary, review_crops
 from .intake import (
     analyse_tray,
@@ -448,6 +448,11 @@ def bundled_bean_model():
 
 
 def from_environment():
+    # Credentials are production-only on the pilot. Never connect a demo to the shared Blob store.
+    if os.environ.get("VERCEL_ENV") == "preview" and not (
+        os.environ.get("BEANTRACE_PASSWORD") and os.environ.get("BEANTRACE_SESSION_KEY")
+    ):
+        return preview_app()
     grader = None
     # Leave stored model assessments intact. New trays can be reviewed manually.
     path = None if os.environ.get("BEANTRACE_MANUAL_ONLY") == "1" else bundled_bean_model()

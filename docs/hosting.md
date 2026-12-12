@@ -10,6 +10,8 @@ Deploy the repository as a Flask project on Python 3.12 with a connected private
 
 Set BEANTRACE_MANUAL_ONLY=1 in the target Vercel environment and redeploy to skip loading the bundled checkpoint for new inspections. The photo checks, cropper, human quality decisions and previous records remain available. Leave the variable unset for the existing model-assisted pilot. Locally, the corresponding intake option is --no-grade-model. The project lists USK-Coffee training data as non-commercial. Confirm model permissions or replace the checkpoint before a commercial rollout.
 
+If VERCEL_ENV is preview and either sign-in setting is absent, the deployment serves only an overview and sample pages. It does not initialise Blob, load a model, accept passwords or register private routes. Production still requires both sign-in settings.
+
 Check /login, /demo and a sample report on a preview. Use an isolated store for write tests. The read-only demo uses fixed examples even when the viewer has a signed-in session. Print production QR labels only on the stable production hostname.
 
 The private store keeps delivery revisions under the details/ prefix. Include this prefix in storage backups. The Drive inspection feed still contains only inspection evidence.

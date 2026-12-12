@@ -18,13 +18,13 @@
       <div class="story">
         <div class="estate-title">From harvest<br><em>to roast.</em></div>
         <p>Track each delivery, inspect your beans and keep every quality decision in one QR-linked record.</p>
-        <a class="tour" href="{{ url_for('demo.index') }}">Explore sample lots {{ icon('arrow') }}</a>
+        {% if not config.SAMPLE_ONLY %}<a class="tour" href="{{ url_for('demo.index') }}">Explore sample lots {{ icon('arrow') }}</a>{% endif %}
       </div>
     </div>
     <section class="login-sheet" aria-labelledby="auth-title">
       {% block form %}{% endblock %}
     </section>
   </main>
-  <script src="{{ url_for('static', filename='login.js') }}" defer></script>
+  {% if not config.SAMPLE_ONLY %}<script src="{{ url_for('static', filename='login.js') }}" defer></script>{% endif %}
 </body>
 </html>

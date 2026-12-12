@@ -3,9 +3,9 @@
 import io
 
 import qrcode
-from flask import Blueprint, Response, abort, url_for
+from flask import Blueprint, Flask, Response, abort, render_template, url_for
 
-from .register import register_page, report_page
+from .register import grade_date, register_page, report_page
 
 demo = Blueprint("demo", __name__, url_prefix="/demo")
 
@@ -86,3 +86,18 @@ def qr(key):
     stream = io.BytesIO()
     qrcode.make(url_for("demo.report", key=key, _external=True)).save(stream, format="PNG")
     return Response(stream.getvalue(), mimetype="image/png")
+
+
+def preview_app():
+    """Serve only fixed examples on a Vercel preview without account configuration."""
+    app = Flask(__name__)
+    app.config["SAMPLE_ONLY"] = True
+    app.register_blueprint(demo)
+    app.add_template_filter(grade_date)
+
+    @app.get("/")
+    @app.get("/login")
+    def login():
+        return render_template("preview.html")
+
+    return app

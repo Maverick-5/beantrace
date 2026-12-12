@@ -1,0 +1,15 @@
+{% extends 'auth.html' %}
+{% block title %}Roastery preview{% endblock %}
+{% block form %}
+<div class="login-form preview">
+  <h1 id="auth-title">Explore BeanTrace</h1>
+  <p class="login-intro">Try a roastery workspace with eight fictional coffee deliveries from Sri Lanka.</p>
+  <ul>
+    <li>{{ icon('layers') }} <span>Find a lot by supplier or origin.</span></li>
+    <li>{{ icon('flag') }} <span>See which trays need a review and which lots have quality issues.</span></li>
+    <li>{{ icon('report') }} <span>Compare harvest and roast grades in a printable report with a QR code.</span></li>
+  </ul>
+  <a class="login-submit" href="{{ url_for('demo.index') }}">Open sample lots {{ icon('arrow') }}</a>
+  <p class="login-switch">Read-only preview · Sample data only</p>
+</div>
+{% endblock %}

@@ -17,7 +17,7 @@
     <div class="wrap mast">
       <a class="brand" href="{{ register_url }}"><img src="{{ url_for('static', filename='coffee-patrol-mark.png') }}" alt="">BeanTrace</a>
       {% if sample %}
-      <div class="sample-nav"><span>Sample data</span><a href="{{ url_for('login') }}">Sign in {{ icon('arrow') }}</a></div>
+      <div class="sample-nav"><span>Sample data</span><a href="{{ url_for('login') }}">{{ 'Overview' if config.SAMPLE_ONLY else 'Sign in' }} {{ icon('arrow') }}</a></div>
       {% else %}
       {% if current %}<a class="avatar" href="{{ url_for('account') }}" aria-label="Your account: {{ current.name }}, {{ current.role }}">{{ current.name.split()[:2]|map('first')|join|upper }}</a>{% endif %}
       <div class="mast-actions">

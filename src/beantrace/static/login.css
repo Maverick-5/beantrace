@@ -59,3 +59,9 @@
   .login-form h1 { font-size:2.5rem }
   .login-intro { margin-bottom:22px; font-size:1rem }
 }
+.preview h1 { font-size:clamp(2rem,3.6vw,3rem) }
+.preview ul { padding:0; margin:0; list-style:none }
+.preview li { display:flex; align-items:flex-start; gap:14px; margin:16px 0 }
+.preview li svg { flex-shrink:0; margin-top:2px }
+.preview .login-submit { background:var(--forest); color:var(--cream); text-decoration:none }
+.preview .login-submit:hover { background:#315b40 }
