@@ -1,47 +1,61 @@
-.login-page { background:var(--linen) }
-.login-layout {
-  min-height:100vh; min-height:100svh; display:grid;
-  grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); padding:16px;
-}
+.login-page { background:#f8f7f1 }
+.login-layout { display:grid; grid-template-columns:1.08fr 1fr; min-height:100svh; padding:16px }
 .estate {
   display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between;
-  padding:clamp(28px,4.5vw,80px); border-radius:18px; isolation:isolate;
-  background:linear-gradient(180deg,rgba(12,33,23,.5),transparent 33%,transparent 54%,rgba(4,22,13,.8)),
-    url("estate.webp") 49% center / cover no-repeat, var(--forest);
-  color:var(--cream);
+  padding:clamp(32px,4.4vw,80px); border-radius:22px; color:#fffdf5;
+  background:linear-gradient(180deg,#1826196b,transparent 28%,#0c251824 40%,#071d13e8 100%),
+    url("estate.webp") 48% center / cover no-repeat, var(--forest);
 }
-.estate .brand { color:var(--cream); font-size:clamp(1.65rem,2.5vw,2.35rem) }
-.estate-title { max-width:8em; font-size:clamp(3rem,6.8vw,8rem); line-height:1.02; letter-spacing:-.055em; font-weight:300 }
-.login-sheet { display:grid; place-items:center; padding:clamp(24px,5vw,84px) }
-.login-form { width:min(100%,390px) }
-.login-form h1 { margin:0; letter-spacing:-.055em; font-size:clamp(3rem,5vw,4.75rem) }
-.login-intro { margin:12px 0 36px; color:var(--muted); font-size:1.06rem }
-.login-form label { margin:18px 0 7px }
-.login-form input { min-height:52px; background:#fffef8 }
+.estate .brand { color:#fffdf5; font-size:clamp(1.7rem,2.4vw,2.25rem); letter-spacing:-.04em }
+.story { padding-top:90px }
+.estate-title { font:400 clamp(3rem,6.5vw,7.75rem)/.99 Georgia,serif; letter-spacing:-.055em }
+.estate-title em { color:#f5dfab }
+.story p { max-width:26em; margin:22px 0 28px; font-size:clamp(1rem,1.3vw,1.25rem); line-height:1.5 }
+.tour { display:inline-flex; align-items:center; gap:18px; border:1px solid #ffffff99; background:#092c1a55; color:inherit; border-radius:30px; padding:12px 20px; text-decoration:none; font-weight:700 }
+.tour:hover { background:#092c1ab3 }
+.estate :focus-visible { outline-color:white }
+.login-sheet { display:grid; place-items:center; padding:clamp(32px,5vw,86px) }
+.login-form { width:min(100%,390px); min-width:0 }
+.login-form h1 { margin:0; font:400 clamp(2.75rem,4.4vw,4rem)/1.1 Georgia,serif; letter-spacing:-.055em }
+.login-intro { margin:10px 0 32px; color:var(--muted); font-size:1.05rem }
+.login-form label { margin:20px 0 7px; font-size:.93rem }
+.login-form input { min-height:52px; background:#fffefa; border-color:#b9c3ba; border-radius:10px }
+.login-form input::placeholder { color:#6b776e }
 .password-field { position:relative }
-.password-field input { padding-right:76px }
-.password-field button {
-  position:absolute; top:4px; bottom:4px; right:5px; min-height:44px;
-  background:transparent; color:var(--forest); border:0; border-radius:6px; padding:4px 12px;
-}
+.password-field input { padding-right:55px }
+.password-field button { position:absolute; inset:4px 4px 4px auto; min-height:44px; background:transparent; color:var(--forest); border:0; border-radius:6px; padding:4px 12px; display:grid; place-items:center }
 .password-field button:hover { background:#eceee2 }
-.login-submit { margin-top:28px; width:100%; display:flex; align-items:center; justify-content:space-between; min-height:54px }
-.login-submit span { font-size:1.35rem; line-height:1 }
-.login-error { color:#8f251e; background:#ffebe4; padding:10px 14px; border-radius:6px }
-@media(max-width:700px) {
-  .login-layout { padding:10px; grid-template-columns:1fr; grid-template-rows:auto 1fr }
-  .estate { min-height:168px; height:clamp(168px,27svh,230px); padding:20px 24px; background-position:center 42%; border-radius:14px }
-  .estate .brand img { width:32px; height:32px }
-  .estate-title { max-width:none; font-size:2.65rem }
-  .login-sheet { padding:30px 16px 40px; align-items:start }
-  .login-intro { margin-bottom:24px }
-}
-.login-notice { color:var(--forest); background:#e6eedd; padding:10px 14px; border-radius:6px }
-.login-switch { margin-top:22px; color:var(--muted) }
+.password-field button:not(.revealed) .strike { display:none }
+.login-submit { margin-top:26px; width:100%; display:flex; align-items:center; justify-content:center; gap:12px; min-height:52px; font-weight:700; border-radius:10px }
+.login-error,.login-notice { padding:10px 14px; border-radius:8px }
+.login-error { color:#8f251e; background:#ffebe4 }
+.login-notice { color:var(--forest); background:#e6eedd }
+.login-switch { padding-top:22px; margin:24px 0 0; border-top:1px solid var(--stone); color:var(--muted); text-align:center; font-size:.95rem }
+.login-switch a { font-weight:700 }
+.help { margin-top:18px; font-size:.92rem; text-align:center }
+.help summary { cursor:pointer; list-style:none; text-underline-offset:4px }
+.help summary::-webkit-details-marker { display:none }
+.help summary:hover { text-decoration:underline }
+.help p { padding:12px; background:#ebece2; border-radius:8px }
 .login-form small { display:block; margin-top:6px }
-.access { border:0; padding:0; margin:22px 0 0 }
-.access legend { font-weight:700; padding:0; margin-bottom:8px }
-.access .choice { display:flex; gap:12px; align-items:flex-start; font-weight:400; margin:0 0 8px; padding:12px 14px; border:1px solid var(--stone); border-radius:8px; background:#fffef8; cursor:pointer }
+.access { min-width:0; border:0; padding:0; margin:18px 0 0 }
+.access legend { font-weight:700; margin-bottom:8px }
+.access .choice { display:flex; gap:12px; align-items:flex-start; font-weight:400; margin:0 0 8px; padding:12px 14px; border:1px solid var(--stone); border-radius:8px; background:#fffefa; cursor:pointer }
 .access .choice:has(input:checked) { border-color:var(--forest); box-shadow:inset 0 0 0 1px var(--forest) }
 .access .choice input { width:20px; min-height:20px; height:20px; margin:2px 0 0; accent-color:var(--forest); flex-shrink:0 }
 .access .choice span { color:var(--forest) }
+@media(max-width:760px) {
+  .login-layout { display:block; padding:10px }
+  .estate { min-height:198px; padding:20px 22px; border-radius:16px; background-position:center 46% }
+  .estate .brand { font-size:1.4rem }
+  .estate .brand img { width:28px; height:28px }
+  .story { padding-top:36px }
+  .estate-title { font-size:clamp(1.6rem,7.5vw,2.7rem) }
+  .estate-title br { display:none }
+  .estate-title em::before { content:" " }
+  .story p { display:none }
+  .story .tour { font-size:.93rem; border:none; background:none; padding:10px 0 0; gap:10px }
+  .login-sheet { padding:30px 16px 32px }
+  .login-form h1 { font-size:2.5rem }
+  .login-intro { margin-bottom:22px; font-size:1rem }
+}

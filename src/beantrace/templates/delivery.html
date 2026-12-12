@@ -1,0 +1,7 @@
+{% macro info(fields, details) %}
+<dl class="delivery">
+  {% for key, label in fields.items() %}
+    <div><dt>{{ label }}</dt><dd>{{ details.get(key) or '—' }}</dd></div>
+  {% endfor %}
+</dl>
+{% endmacro %}

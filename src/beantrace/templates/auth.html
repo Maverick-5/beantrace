@@ -1,0 +1,30 @@
+{% from 'icons.html' import icon %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#123f32">
+  <meta name="description" content="Track coffee deliveries, inspect trays and compare quality from harvest to roast with BeanTrace.">
+  <title>{% block title %}Sign in{% endblock %} · BeanTrace</title>
+  <link rel="icon" href="{{ url_for('static', filename='coffee-patrol-mark.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='intake.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='login.css') }}">
+</head>
+<body class="login-page">
+  <main class="login-layout">
+    <div class="estate">
+      <a class="brand" href="{{ url_for('login') }}"><img alt="" src="{{ url_for('static', filename='coffee-patrol-mark.png') }}">BeanTrace</a>
+      <div class="story">
+        <div class="estate-title">From harvest<br><em>to roast.</em></div>
+        <p>Track each delivery, inspect your beans and keep every quality decision in one QR-linked record.</p>
+        <a class="tour" href="{{ url_for('demo.index') }}">Explore sample lots {{ icon('arrow') }}</a>
+      </div>
+    </div>
+    <section class="login-sheet" aria-labelledby="auth-title">
+      {% block form %}{% endblock %}
+    </section>
+  </main>
+  <script src="{{ url_for('static', filename='login.js') }}" defer></script>
+</body>
+</html>

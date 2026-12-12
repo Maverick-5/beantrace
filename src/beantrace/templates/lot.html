@@ -1,12 +1,43 @@
 {% extends "base.html" %}
+{% from 'delivery.html' import info %}
 {% block title %}{{ lot.name }}{% endblock %}
 {% block body %}
 {% if area %}<a class="back" href="{{ url_for('lot', lot_id=lot.id) }}">Lot {{ lot.name }}</a>{% else %}<a class="back" href="{{ url_for('home') }}">Lot register</a>{% endif %}
-<div class="lot-head"><div><h1>{{ lot.name }}</h1><p>Scan the QR to reopen this lot.</p></div>
+<div class="lot-head"><div><h1>{{ lot.name }}</h1><p>Scan the QR to reopen this lot.</p>
+<a class="button outline" href="{{ url_for('report', lot_id=lot.id) }}">{{ icon('report') }} Lot report</a></div>
 <a class="qr" href="{{ url_for('qr', lot_id=lot.id) }}"><img src="{{ url_for('qr', lot_id=lot.id) }}" alt="QR label for {{ lot.name }}"></a></div>
+{% if request.args.get('notice') == 'details' %}<p class="panel saved-note" role="status">Delivery details saved.</p>{% endif %}
+{% if not area %}
+{% if details or can_inspect %}
+<section class="panel origin">
+  {% if details %}{{ info(fields, details) }}{% endif %}
+  {% if can_inspect %}
+  <details>
+    <summary>{{ 'Edit' if details else 'Add' }} delivery details</summary>
+    <form method="post" action="{{ url_for('edit_details', lot_id=lot.id) }}">
+      <input type="hidden" name="csrf" value="{{ session.csrf }}">
+      <div class="delivery">
+        {% for key, label in fields.items() %}
+        <label>{{ label }}
+          <input name="{{ key }}" value="{{ details.get(key, '') }}"
+            {% if key == 'received' %}type="date"{% elif key == 'weight' %}type="number" inputmode="decimal" step="0.001" min="0.001" max="9999999.999"{% else %}maxlength="100"{% endif %}>
+        </label>
+        {% endfor %}
+      </div>
+      <button>Save delivery details</button>
+    </form>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+{% if drafts %}
+<h2>Awaiting review</h2>
+{% for r in drafts %}<a class="row" href="{{ url_for('review', record_id=r.id) }}"><strong>{{ areas.get(r.area, 'Unassigned') }}</strong><span>{{ r.created[:10] }} · {{ r.created[11:19] }} UTC</span></a>{% endfor %}
+{% endif %}
+{% endif %}
 <nav class="areas" aria-label="Areas">{% for key, label in areas.items() %}{% set grade = latest.get(key) %}
   <a class="area{{ ' current' if key == area }}" href="{{ url_for('lot', lot_id=lot.id, area=key) }}"{% if key == area %} aria-current="page"{% endif %}><strong>{{ label }}</strong>
-    {% if grade %}<b class="grade-badge grade-{{ grade.grade }}">{{ grade.grade|capitalize }}</b><small>Lot quality · latest label {{ grade.graded[:10] }} · {{ 'model confirmed' if grade.model == grade.grade else ('changed from model’s ' ~ grade.model if grade.model else 'reviewer only') }}</small>{% else %}<b class="grade-badge grade-none">No label yet</b>{% endif %}
+    {% if grade %}<b class="grade-badge grade-{{ grade.grade }}">{{ grade.grade|capitalize }}</b><small>Lot quality · latest label {{ grade.graded|grade_date }} · {{ 'model confirmed' if grade.model == grade.grade else ('changed from model’s ' ~ grade.model if grade.model else 'reviewer only') }}</small>{% else %}<b class="grade-badge grade-none">No label yet</b>{% endif %}
     <span>{{ 'Green beans' if key == 'harvest' else 'Roasted batches' }} · {{ area_counts[key] }} inspection{{ '' if area_counts[key] == 1 else 's' }}</span></a>{% endfor %}
 </nav>
 {% if not can_inspect %}<p class="panel read-only">You have view access. An inspector uploads and reviews trays for this lot.</p>{% endif %}
@@ -20,7 +51,7 @@
   <input hidden type="file" id="camera-photo" accept="image/*" capture="environment" onchange="if (this.files.length) document.getElementById('photo').files = this.files">
   <button class="camera" type="button" onclick="document.getElementById('camera-photo').click()">Use camera</button>
   <button>Find beans</button>
-  <p class="muted">Next the model gives the tray a lot label ({{ guide|join(', ') }}) and you confirm or change it. Labelling single beans is optional.</p>
+  <p class="muted">{% if config.BEAN_GRADING %}Review the suggested label if the model can assess the tray.{% else %}Choose the lot label yourself after upload.{% endif %} Labelling single beans is optional.</p>
 {% if cloud %}<p id="transfer-status" role="status"></p><script src="{{ url_for('static', filename='upload.js') }}" defer></script>{% endif %}
 </form>{% endif %}
 {% if request.args.get('notice') == 'deleted' %}<p class="panel saved-note" role="status">Inspection deleted.</p>{% endif %}

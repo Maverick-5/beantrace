@@ -1,18 +1,91 @@
 {% extends "base.html" %}
-{% block masthead %}
-<div class="hero"><div class="wrap"><h1>Lot register</h1><p>Each lot carries one quality label for harvesting and one for roasting.</p></div></div>
-{% endblock %}
+{% macro metric(key, symbol, title, value, hint) %}
+<button type="button" class="metric {{ key }}" data-filter="{{ key }}" aria-pressed="{{ 'true' if key == 'all' else 'false' }}" disabled>
+  <span>{{ icon(symbol) }}{{ title }}</span><strong>{{ value }}</strong><small>{{ hint }}</small>
+</button>
+{% endmacro %}
 {% block body %}
-{% if request.args.get('notice') == 'deleted' %}<p class="panel saved-note" role="status">Lot deleted.</p>{% endif %}
-{% if request.args.get('notice') == 'password' %}<p class="panel saved-note" role="status">Password changed. Other devices signed in with the old password are signed out.</p>{% endif %}
-{% if can_inspect %}<a class="capture-cta" href="{{ url_for('capture') }}"><strong>Capture a tray</strong><span>Take a photo with this phone and file it under a lot</span></a>
-<form class="panel intake-entry" method="post" action="{{ url_for('new_lot') }}">
-  <input type="hidden" name="csrf" value="{{ session.csrf }}">
-  <label for="name">Delivery lot ID</label>
-  <div class="inline"><input required maxlength="100" id="name" name="name" placeholder="e.g. Kandy-2026-017"><button>Open or create lot</button></div>
-</form>{% endif %}
-<h2>Recorded lots <span class="total">{{ lots|length }}</span></h2>
-{% for lot in lots %}<a class="row" href="{{ url_for('lot', lot_id=lot.id) }}"><strong>{{ lot.name }}</strong><span class="lot-grades">{% for key, label in areas.items() %}{% set grade = lot.latest.get(key) %}{% if grade %}<b class="grade-badge grade-{{ grade.grade }}" title="Latest {{ label|lower }} lot label">{{ label }}: {{ grade.grade }}</b>{% endif %}{% endfor %}
-  {{ lot.n }} inspection{{ '' if lot.n == 1 else 's' }}</span></a>
-{% else %}<p class="empty">{{ 'Enter the identifier on the first delivery to start its record.' if can_inspect else 'No lots are recorded yet.' }}</p>{% endfor %}
+{% if request.args.get('notice') == 'deleted' and not sample %}<p class="panel saved-note" role="status">Lot deleted.</p>{% endif %}
+{% if request.args.get('notice') == 'password' and not sample %}<p class="panel saved-note" role="status">Password changed. Other devices signed in with the old password are signed out.</p>{% endif %}
+<div class="page-head">
+  <div>
+    <h1>Lot register</h1>
+    {% if sample %}<p>Explore fictional deliveries. Open any lot to see its quality report.</p>
+    {% elif not can_inspect %}<p>View delivery details, quality labels and inspection history.</p>
+    {% else %}<p>Track deliveries and review tray inspections from harvest to roast.</p>{% endif %}
+  </div>
+  {% if can_inspect and not sample %}
+  <div class="actions">
+    <button class="button outline" type="button" id="open-lot" hidden>{{ icon('plus') }} Open or create lot</button>
+    <a class="button solid" href="{{ url_for('capture') }}">{{ icon('camera') }} Capture a tray</a>
+  </div>
+  {% elif sample %}<a class="button solid" href="{{ url_for('signup') }}">Request access {{ icon('arrow') }}</a>{% endif %}
+</div>
+{% if can_inspect and not sample %}
+<div id="lot-form">
+  <form class="panel" method="post" action="{{ url_for('new_lot') }}">
+    <h2 id="lot-title">Open or create lot</h2>
+    <input type="hidden" name="csrf" value="{{ session.csrf }}">
+    <label for="name">Delivery lot ID</label>
+    <input required maxlength="100" id="name" name="name" placeholder="e.g. Kandy-2026-017" pattern=".*\S.*" autocomplete="off" list="existing">
+    <datalist id="existing">{% for lot in lots %}<option value="{{ lot.name }}">{% endfor %}</datalist>
+    <p class="muted">Choose an existing ID or enter a new one to start a delivery record.</p>
+    <div class="actions"><button type="button" class="button outline" id="cancel" hidden>Cancel</button><button class="button solid">Continue {{ icon('arrow') }}</button></div>
+  </form>
+</div>
+{% endif %}
+{% if lots %}
+<div class="metrics" role="group" aria-label="Filter lots by status">
+  {{ metric('all', 'layers', 'All lots', lots|length, 'Recorded deliveries') }}
+  {{ metric('pending', 'clock', 'Awaiting review', lots|selectattr('pending')|list|length, 'Lots with open drafts') }}
+  {{ metric('flagged', 'flag', 'Quality flags', lots|selectattr('flagged')|list|length, 'Poor or reject') }}
+  {{ metric('both', 'check', 'Both stages', lots|selectattr('both')|list|length, 'Two quality labels') }}
+</div>
+<section class="ledger" aria-label="Recorded lots">
+  <div class="tools" hidden>
+    <div class="search">{{ icon('search') }}<input type="search" id="search" aria-label="Search lots" placeholder="Search lot ID, origin or supplier" autocomplete="off"></div>
+    <select id="grade" aria-label="Filter by latest grade"><option value="">All grades</option>{% for grade in grades %}<option value="{{ grade }}">{{ grade|capitalize }}</option>{% endfor %}<option value="none">Ungraded</option></select>
+    <select id="sort" aria-label="Sort lots"><option value="default">Sort by</option><option value="name">Lot ID A–Z</option><option value="last">Last graded</option><option value="received">Last received</option><option value="pending">Most drafts</option></select>
+    <button type="button" id="export" class="button outline">{{ icon('download') }} Export CSV</button>
+  </div>
+  <div class="columns" aria-hidden="true"><span>Lot ID &amp; origin</span><span>Harvesting</span><span>Roasting</span><span>Trays</span><span>Last graded</span><span></span></div>
+  <div id="lots">
+  {% for lot in lots %}
+    {% set link = url_for('demo.report', key=lot.id) if sample else url_for('lot', lot_id=lot.id) %}
+    <article class="lot-line" data-name="{{ lot.name }}" data-details='{{ lot.details|tojson }}'
+        data-pending="{{ lot.pending }}" data-trays="{{ lot.n }}" data-last="{{ lot.last }}"
+        data-harvest="{{ lot.latest.harvest.grade if lot.latest.harvest else '' }}" data-roast="{{ lot.latest.roast.grade if lot.latest.roast else '' }}"
+        data-status="all{{ ' pending' if lot.pending }}{{ ' flagged' if lot.flagged }}{{ ' both' if lot.both }}">
+      <div class="identity"><a href="{{ link }}">{{ lot.name }}</a>
+        {% if lot.details.origin or lot.details.supplier %}<small>{{ lot.details.origin or lot.details.supplier }}</small>{% endif %}
+      </div>
+      {% for key, label in areas.items() %}{% set grade = lot.latest.get(key) %}
+      <div class="stage"><small>{{ label }}</small>
+        {% if grade %}<b class="grade-badge grade-{{ grade.grade }}" aria-label="{{ label }}: {{ grade.grade }}">{{ grade.grade|capitalize }}</b>
+        {% else %}<span class="absent" aria-label="{{ label }} ungraded">—</span>{% endif %}
+      </div>
+      {% endfor %}
+      <span class="trays">{{ lot.n }}<span class="sr"> tray{{ '' if lot.n == 1 else 's' }}</span></span>
+      <span class="date"><span class="sr">Last graded </span>{{ lot.last or '—' }}</span>
+      {% if lot.pending %}
+      <a class="resume" href="{{ url_for('review', record_id=lot.resume) if lot.resume and can_inspect and not sample else link }}">
+        {{ icon('clock') }} {{ 'Resume' if lot.resume and can_inspect and not sample else lot.pending ~ (' draft' if lot.pending == 1 else ' drafts') }}
+      </a>
+      {% else %}<span class="go">{{ icon('arrow') }}</span>{% endif %}
+    </article>
+  {% endfor %}
+  </div>
+  <div class="no-matches" hidden><h2>No matching lots</h2><p>Try another search or clear your filters.</p></div>
+  <div class="ledger-foot" hidden>
+    <span id="result" role="status"></span><button id="clear" type="button" hidden>Clear filters</button>
+  </div>
+</section>
+{% else %}
+<section class="empty-register panel">
+  {{ icon('layers') }}<h2>{{ 'Start your first delivery' if can_inspect else 'No lots recorded yet' }}</h2>
+  <p>{{ 'Create a lot using the ID on the bag, or capture a tray to create the lot with its first photo.' if can_inspect else 'Your roastery’s deliveries will appear here when an inspector records them.' }}</p>
+  {% if accounts_enabled %}<a href="{{ url_for('demo.index') }}">Explore sample lots</a>{% endif %}
+</section>
+{% endif %}
+<script src="{{ url_for('static', filename='register.js') }}" defer></script>
 {% endblock %}

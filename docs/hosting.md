@@ -6,6 +6,14 @@ The Flask entry point is `app.py`. The hosted app stores original photo chunks, 
 
 Deploy the repository as a Flask project on Python 3.12 with a connected private Blob store that uses OIDC. Connecting the store adds `BLOB_STORE_ID`, and the app signs in to Blob with Vercel's short-lived OIDC token, so no read-write token is needed. The runtime logs show `Blob credential kind: oidc`. Set `BEANTRACE_PASSWORD` and a random `BEANTRACE_SESSION_KEY` as sensitive environment variables. Use the project’s stable production alias when printing QR labels. The hosted app detects crops, checks the photo and runs the bundled bean model (`models/bean.onnx`) through OpenCV. A model checkpoint trained in Colab can be evaluated with the local intake CLI. Promoting one to production is a separate decision.
 
+### Grading mode and release checks
+
+Set BEANTRACE_MANUAL_ONLY=1 in the target Vercel environment and redeploy to skip loading the bundled checkpoint for new inspections. The photo checks, cropper, human quality decisions and previous records remain available. Leave the variable unset for the existing model-assisted pilot. Locally, the corresponding intake option is --no-grade-model. The project lists USK-Coffee training data as non-commercial. Confirm model permissions or replace the checkpoint before a commercial rollout.
+
+Check /login, /demo and a sample report on a preview. Use an isolated store for write tests. The read-only demo uses fixed examples even when the viewer has a signed-in session. Print production QR labels only on the stable production hostname.
+
+The private store keeps delivery revisions under the details/ prefix. Include this prefix in storage backups. The Drive inspection feed still contains only inspection evidence.
+
 ### Deploy without the Vercel CLI
 
 `python scripts/deploy_vercel.py --prod` uploads this folder to the project that serves `beantrace-eight.vercel.app` and waits for the build. It reads a Vercel token from `VERCEL_TOKEN` or `~/.config/beantrace/vercel-token` and follows `.vercelignore`. Run it with `--dry-run` to list the files first. `pyproject.toml` stays out of the upload, so Vercel installs the hosted app's packages from `requirements.txt`. The project's optional training and Colab extras do not resolve on Vercel's builder.

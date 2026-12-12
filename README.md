@@ -2,6 +2,17 @@
 
 Phone-assisted green-bean defect inspection and QR-linked lot records for a single roastery. The transfer project tests what a phone camera can identify on new deliveries. An inspection reports the beans visible in one tray and preserves the roaster’s own assessment.
 
+## Roastery workspace
+
+Use **Explore sample lots** on the sign-in page to try the register and printable reports. The read-only demo at /demo uses fictional Sri Lankan deliveries. Its QR codes open sample reports. It has no access to private lots or photos.
+
+- **Open or create lot** starts a delivery record. Inspectors can add origin, supplier, variety, process, weight in kilograms and the received date. These fields are optional. Each save records a new revision with its author and time. Deleting the lot removes its revisions.
+- **Awaiting review** finds lots with drafts. Resume a single draft directly or choose from multiple drafts on the lot page. **Quality flags** finds lots whose latest harvesting or roasting label is poor or reject. **Both stages** means both labels exist. A lot can appear in several groups.
+- Search by lot ID, supplier or origin. Grade filters match the latest label in either area. **Ungraded** means neither area has a label. Counts above the list refer to the entire register. The CSV contains just the visible lots in the selected order, including delivery details. Search and export run in the browser.
+- **Lot report** shows delivery details, both latest labels, inspection history, reviewer notes and a QR code that reopens the lot. Review the contents before sharing a PDF. Reports include internal notes and reviewer usernames. Scanning a real lot QR on the hosted deployment requires sign-in.
+
+Delivery details use the existing key store. There is no database migration and no change to the training export or Drive sync. Those exports do not back up the new delivery fields.
+
 ## Hosted intake
 
 [Model roadmap](docs/model-roadmap.md) · [Dataset directory](docs/datasets.md) · [Hosting, Google Drive and Colab setup](docs/hosting.md) · [Training notebook](notebooks/BeanTrace.ipynb) · [Public-dataset notebook](notebooks/BeanTrace-public-datasets.ipynb).

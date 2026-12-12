@@ -71,8 +71,8 @@ def profile_error(profile):
 PUBLIC = {"static", "login", "signup"}
 SIGNED_IN = {"logout", "account_password"}
 SELF = {"account"}  # any active account, once it has a password of its own
-VIEW = {"home", "lot", "qr", "tray_image", "review"}
-INSPECT = {"new_lot", "part", "upload", "review", "capture", "capture_lot"}
+VIEW = {"home", "report", "lot", "qr", "tray_image", "review"}
+INSPECT = {"new_lot", "edit_details", "part", "upload", "review", "capture", "capture_lot"}
 OPERATOR_ONLY = {"feed", "asset"}  # Drive sync uses the operator's Basic credentials
 
 
@@ -302,7 +302,7 @@ def install(app, store, password, secret, *, client_address=remote_address, basi
     @app.before_request
     def protect():
         endpoint = request.endpoint
-        if endpoint == "static":
+        if endpoint == "static" or request.blueprint == "demo":
             return None
         if "csrf" not in session:
             session["csrf"] = secrets.token_urlsafe(24)
@@ -320,7 +320,7 @@ def install(app, store, password, secret, *, client_address=remote_address, basi
             if g.user is None:
                 if request.method != "GET":
                     return Response("Sign in again before submitting.", 401)
-                if endpoint in {"lot", "review", "tray_image"}:
+                if endpoint in {"lot", "review", "tray_image", "report"}:
                     session["return_to"] = request.full_path.rstrip("?")
                 return redirect(url_for("login"))
             if g.user.must_change and endpoint not in SIGNED_IN:
