@@ -1,4 +1,4 @@
-"""Vercel Flask entry point."""
+"""Flask entry point for Vercel and the container (gunicorn app:app)."""
 
 import sys
 from pathlib import Path

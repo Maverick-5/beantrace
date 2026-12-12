@@ -2,6 +2,11 @@
 
     python scripts/deploy_vercel.py --dry-run
     python scripts/deploy_vercel.py --domain beantrace-eight.vercel.app --prod
+    python scripts/deploy_vercel.py --prod --redirect-to https://beantrace-xxxx.a.run.app
+
+--redirect-to replaces the app on Vercel with a redirect of every path to the new
+host, so QR labels printed with the Vercel hostname keep opening their lots. The
+redirect runs no function and reads no Blob storage.
 
 The token comes from VERCEL_TOKEN or ~/.config/beantrace/vercel-token and is
 never printed. Files follow .vercelignore. Environment variables stay as set
@@ -13,7 +18,9 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import hashlib
+import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -48,6 +55,21 @@ def collect(root: Path = ROOT) -> list[tuple[str, bytes]]:
     return files
 
 
+def redirect_files(origin: str) -> list[tuple[str, bytes]]:
+    """A static deployment that sends every path, query included, to the same path on origin."""
+    origin = origin.rstrip("/")
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]+)?", origin):
+        sys.exit("--redirect-to takes an https origin such as https://beantrace-xxxx.a.run.app")
+    config = {
+        "$schema": "https://openapi.vercel.sh/vercel.json",
+        "framework": None,
+        "buildCommand": "",
+        "redirects": [{"source": "/(.*)", "destination": origin + "/$1", "permanent": False}],
+    }
+    page = f'<!doctype html><meta http-equiv="refresh" content="0;url={origin}/"><a href="{origin}/">BeanTrace</a>'
+    return [("vercel.json", json.dumps(config, indent=2).encode()), ("index.html", page.encode())]
+
+
 def token() -> str:
     value = os.environ.get("VERCEL_TOKEN") or (TOKEN_FILE.read_text().strip() if TOKEN_FILE.is_file() else "")
     if not value:
@@ -78,9 +100,10 @@ def main() -> None:
     p.add_argument("--domain", default="beantrace-eight.vercel.app")
     p.add_argument("--prod", action="store_true", help="Deploy to production (default: preview)")
     p.add_argument("--dry-run", action="store_true", help="List the files that would be uploaded")
+    p.add_argument("--redirect-to", metavar="ORIGIN", help="Deploy only a redirect of every path to this https origin")
     a = p.parse_args()
 
-    files = collect()
+    files = redirect_files(a.redirect_to) if a.redirect_to else collect()
     if a.dry_run:
         for rel, data in files:
             print(f"{len(data):>9}  {rel}")
