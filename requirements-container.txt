@@ -1,0 +1,9 @@
+# Hosted app on Google Cloud Run (or any container host) with Cloudflare R2 storage.
+# requirements.txt stays the Vercel build's list.
+Flask>=3.1,<4
+numpy>=1.26,<3
+opencv-python-headless>=4.10,<5
+Pillow>=10,<13
+qrcode>=7.4,<9
+boto3>=1.36,<2
+gunicorn>=23,<24

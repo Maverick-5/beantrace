@@ -1,0 +1,22 @@
+# gcloud run deploy --source uploads only what the Dockerfile needs.
+.git/
+.github/
+.venv/
+venv/
+.env*
+build/
+dist/
+data/
+runs/
+notebooks/
+tests/
+docs/
+scripts/
+**/__pycache__/
+*.pyc
+*.pt
+*.sqlite3
+*.whl
+.pytest_cache/
+.ruff_cache/
+.claude/

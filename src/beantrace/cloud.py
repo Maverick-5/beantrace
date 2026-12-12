@@ -1,4 +1,4 @@
-"""Vercel intake. Each lot, tray and completed review has an immutable private Blob key."""
+"""Hosted intake (Cloud Run + R2, or Vercel + Blob). Lots, trays and reviews have immutable private keys."""
 
 import hashlib
 import io
@@ -104,6 +104,62 @@ class PrivateBlobs:
             self.sdk.delete_blob(keys[start : start + 1000])
 
 
+class S3Blobs:
+    """Private objects in an S3-compatible bucket (Cloudflare R2 on the container deployment).
+
+    Same contract as PrivateBlobs: keys are immutable, put_once never overwrites.
+    """
+
+    def __init__(self, bucket, *, endpoint_url=None, region=None, client=None):
+        if client is None:
+            import boto3
+            from botocore.config import Config
+
+            client = boto3.client(
+                "s3",
+                endpoint_url=endpoint_url or None,
+                region_name=region or "auto",
+                config=Config(retries={"max_attempts": 4, "mode": "standard"}),
+            )
+        self.client = client
+        self.bucket = bucket
+
+    @staticmethod
+    def _code(error):
+        return str(getattr(error, "response", {}).get("Error", {}).get("Code", ""))
+
+    def read(self, key):
+        try:
+            return self.client.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+        except self.client.exceptions.NoSuchKey:
+            return None
+        except Exception as error:
+            if self._code(error) in {"404", "NoSuchKey", "NotFound"}:
+                return None
+            raise
+
+    def put_once(self, key, body):
+        try:
+            # Conditional write: R2 and S3 refuse the put when the key already exists.
+            self.client.put_object(Bucket=self.bucket, Key=key, Body=body, IfNoneMatch="*")
+        except Exception as error:
+            # A concurrent writer or a retried completed upload may own this immutable key.
+            if self._code(error) not in {"412", "PreconditionFailed", "409", "ConditionalRequestConflict"}:
+                raise
+            if self.read(key) is None:
+                raise
+
+    def keys(self, prefix):
+        pages = self.client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix)
+        return [item["Key"] for page in pages for item in page.get("Contents", [])]
+
+    def delete(self, keys):
+        keys = list(keys)
+        for start in range(0, len(keys), 1000):
+            batch = [{"Key": key} for key in keys[start : start + 1000]]
+            self.client.delete_objects(Bucket=self.bucket, Delete={"Objects": batch, "Quiet": True})
+
+
 def photo_archive(raw, area, predictor=None, grader=None):
     image = read_tray(io.BytesIO(raw))
     beans, check, suggestions, grades = analyse_tray(image, area, predictor, grader)
@@ -142,10 +198,19 @@ def vercel_client():
     return request.headers.get("x-real-ip") or forwarded or request.remote_addr or "unknown"
 
 
-def create_cloud(store, password, secret, predictor=None, grader=None):
+def create_cloud(store, password, secret, predictor=None, grader=None, *, proxy_hops=0):
+    """The hosted app. proxy_hops > 0 trusts that many proxies' X-Forwarded-For/-Proto (Cloud Run: 1).
+
+    With proxy_hops 0 the app trusts Vercel's edge headers, as on the original deployment.
+    """
     if not password or not secret:
         raise ValueError("Hosted intake requires an operator password and a session key")
     app = Flask(__name__)
+    if proxy_hops:
+        from werkzeug.middleware.proxy_fix import ProxyFix
+
+        # remote_addr becomes the address the trusted proxy saw; QR links keep https.
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=proxy_hops, x_proto=proxy_hops)
     app.register_blueprint(demo)
     app.add_template_filter(grade_date)
     app.config["BEAN_GRADING"] = grader is not None
@@ -165,7 +230,8 @@ def create_cloud(store, password, secret, predictor=None, grader=None):
         register_headers(dict(request.headers))
 
     # Rotating the operator password also invalidates previously issued operator login cookies.
-    accounts.install(app, store, password, secret, client_address=vercel_client)
+    client = accounts.remote_address if proxy_hops else vercel_client
+    accounts.install(app, store, password, secret, client_address=client)
 
     @app.after_request
     def private(response):
@@ -447,6 +513,18 @@ def bundled_bean_model():
     return next((p for p in (MODELS / "bean.onnx", MODELS / "grade.onnx") if p.is_file()), None)
 
 
+def store_from_environment():
+    """R2/S3 when BEANTRACE_S3_BUCKET is set (container hosting), else Vercel Blob."""
+    bucket = os.environ.get("BEANTRACE_S3_BUCKET")
+    if bucket:
+        return S3Blobs(
+            bucket,
+            endpoint_url=os.environ.get("BEANTRACE_S3_ENDPOINT"),
+            region=os.environ.get("BEANTRACE_S3_REGION"),
+        )
+    return PrivateBlobs()
+
+
 def from_environment():
     # Credentials are production-only on the pilot. Never connect a demo to the shared Blob store.
     if os.environ.get("VERCEL_ENV") == "preview" and not (
@@ -460,6 +538,9 @@ def from_environment():
         from .predict import OnnxGradeModel
 
         grader = OnnxGradeModel(path)
+    store = store_from_environment()
+    # Behind Cloud Run's front end (or another single proxy) only the last forwarded hop is trusted.
+    hops = int(os.environ.get("BEANTRACE_PROXY_HOPS", "1" if isinstance(store, S3Blobs) else "0"))
     return create_cloud(
-        PrivateBlobs(), os.environ["BEANTRACE_PASSWORD"], os.environ["BEANTRACE_SESSION_KEY"], grader=grader
+        store, os.environ["BEANTRACE_PASSWORD"], os.environ["BEANTRACE_SESSION_KEY"], grader=grader, proxy_hops=hops
     )

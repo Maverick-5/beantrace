@@ -15,6 +15,8 @@ Delivery details use the existing key store. There is no database migration and 
 
 ## Hosted intake
 
+The hosted app runs as a container on Google Cloud Run with its records in a private Cloudflare R2 bucket. It moved off Vercel when the Hobby plan's Blob limits blocked the store; see [hosting](docs/hosting.md) for the deployment and the record migration.
+
 [Model roadmap](docs/model-roadmap.md) · [Dataset directory](docs/datasets.md) · [Hosting, Google Drive and Colab setup](docs/hosting.md) · [Training notebook](notebooks/BeanTrace.ipynb) · [Public-dataset notebook](notebooks/BeanTrace-public-datasets.ipynb).
 
 ## Run the intake app
